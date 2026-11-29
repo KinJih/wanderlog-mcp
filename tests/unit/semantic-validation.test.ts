@@ -22,8 +22,11 @@ describe("validateTimeInputs", () => {
     expect(() => validateTimeInputs("abc:12")).toThrow(WanderlogValidationError);
   });
 
-  it("rejects a non-chronological time range", () => {
-    expect(() => validateTimeInputs("11:30", "09:00")).toThrow(WanderlogValidationError);
+  it("accepts an end time past midnight", () => {
+    expect(() => validateTimeInputs("22:00", "01:30")).not.toThrow();
+  });
+
+  it("rejects an empty time range", () => {
     expect(() => validateTimeInputs("09:00", "09:00")).toThrow(WanderlogValidationError);
   });
 
@@ -72,22 +75,22 @@ describe("addPlace input validation", () => {
     expect(res.content[0]?.text).toContain("Invalid start_time");
   });
 
-  it("returns isError: true when end_time is not after start_time", async () => {
+  it("returns isError: true when end_time equals start_time", async () => {
     const fakeCtx = {} as AppContext;
     const args = {
       trip_key: "tripA",
       place: "Louvre",
-      start_time: "11:30",
+      start_time: "09:00",
       end_time: "09:00",
     };
     const res = await addPlace(fakeCtx, args);
     expect(res.isError).toBe(true);
-    expect(res.content[0]?.text).toContain("must be after start_time");
+    expect(res.content[0]?.text).toContain("must differ from start_time");
   });
 });
 
 describe("annotatePlace input validation", () => {
-  it("returns isError: true when end_time is not after start_time", async () => {
+  it("returns isError: true when end_time equals start_time", async () => {
     const fakeCtx = {} as AppContext;
     const args = {
       trip_key: "tripA",
@@ -97,7 +100,7 @@ describe("annotatePlace input validation", () => {
     };
     const res = await annotatePlace(fakeCtx, args);
     expect(res.isError).toBe(true);
-    expect(res.content[0]?.text).toContain("must be after start_time");
+    expect(res.content[0]?.text).toContain("must differ from start_time");
   });
 });
 

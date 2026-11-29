@@ -118,6 +118,17 @@ import {
   addCarRentalDescription,
   addCarRentalInputSchema,
 } from "./tools/add-car-rental.js";
+import {
+  addFlight,
+  addFlightDescription,
+  addFlightInputSchema,
+  editFlight,
+  editFlightDescription,
+  editFlightInputSchema,
+  getBlockJson,
+  getBlockJsonDescription,
+  getBlockJsonInputSchema,
+} from "./tools/flights.js";
 
 const AUTH_ERROR_RESPONSE = {
   content: [
@@ -176,6 +187,8 @@ of places. A complete itinerary uses these building blocks:
   2. wanderlog_add_note — use ONLY for freestanding commentary between places: neighborhood
      context, multi-stop transit directions, or day-level tips not about a specific place.
      Do NOT use add_note for per-place context — use the "note" param on add_place instead.
+     Notes append to the end of the day; pass "after"/"before" (a place, or "note: <text>")
+     or "position" to put one between existing stops. wanderlog_move_block reorders notes too.
   3. wanderlog_add_hotel — one hotel block covering the full stay. When the user wants to
      compare hotels by price or filter by amenities/rating, call wanderlog_search_hotels
      FIRST — it returns ranked offers across airbnb/expedia/google/kayak with per-vendor
@@ -193,7 +206,9 @@ of places. A complete itinerary uses these building blocks:
      your own trips use wanderlog_get_trip.
   8. wanderlog_add_transit — ferry / bus / train legs between places (carrier, from/to, dates,
      times). wanderlog_add_car_rental — a rental car with pick-up and drop-off locations/times.
-  9. wanderlog_move_place moves an existing place between a list and day without losing
+  9. wanderlog_add_flight — one flight leg per call (code, airline, IATA airports, times) to
+     the Flights section; wanderlog_edit_flight changes a flight's date and time in place.
+  10. wanderlog_move_place moves an existing place between a list and day without losing
      metadata; wanderlog_reorder_places changes its position within one container.
      wanderlog_reorder_sections changes the relative order of custom lists. Never guess when
      a place or section reference is ambiguous — refine the reference first.
@@ -649,6 +664,48 @@ export function buildServer(ctx: AppContext): McpServer {
       inputSchema: addCarRentalInputSchema,
     },
     requireAuth(ctx, async (args) => addCarRental(ctx, args as Parameters<typeof addCarRental>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_add_flight",
+    {
+      title: "Add a flight",
+      description: addFlightDescription,
+      inputSchema: addFlightInputSchema,
+    },
+    requireAuth(ctx, async (args) => addFlight(ctx, args as Parameters<typeof addFlight>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_get_block_json",
+    {
+      title: "Show a block's raw JSON",
+      description: getBlockJsonDescription,
+      inputSchema: getBlockJsonInputSchema,
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    requireAuth(ctx, async (args) => getBlockJson(ctx, args as Parameters<typeof getBlockJson>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_edit_flight",
+    {
+      title: "Edit a flight's departure/arrival date and time",
+      description: editFlightDescription,
+      inputSchema: editFlightInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    requireAuth(ctx, async (args) => editFlight(ctx, args as Parameters<typeof editFlight>[1])),
   );
 
   return server;

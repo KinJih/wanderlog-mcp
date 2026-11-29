@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ws from "ws";
-import { ShareDBClient } from "../../src/transport/sharedb.ts";
+import { ShareDBClient, WS_TIMEOUT_MS } from "../../src/transport/sharedb.ts";
 
 vi.mock("ws", async () => {
   const { EventEmitter } = await import("node:events");
@@ -120,7 +120,7 @@ describe("ShareDBClient connection lifecycle", () => {
     const first = client.connect();
     const staleSocket = latestSocket();
     const firstFailed = expect(first).rejects.toMatchObject({ code: "ws_timeout" });
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(WS_TIMEOUT_MS);
     await firstFailed;
 
     const subscribed = client.subscribe();

@@ -1,0 +1,381 @@
+import { describe, expect, it } from "vitest";
+import type { CacheEntry } from "../../src/cache/trip-cache.ts";
+import type { AppContext } from "../../src/context.ts";
+import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
+import {
+  addFlight,
+  addFlightInputSchema,
+  editFlight,
+  getBlockJson,
+  resolveFlightRef,
+} from "../../src/tools/flights.ts";
+import { buildFlightBlock, sectionInsertOp } from "../../src/tools/shared.ts";
+import type { Block, FlightBlock, PlaceData, PlaceSuggestion, TripPlan } from "../../src/types.ts";
+
+const airportPlace = (name: string, city: string, id: string): PlaceData => ({
+  name,
+  place_id: id,
+  geometry: { location: { lat: 41.97, lng: -87.9 } },
+  types: ["airport"],
+  address_components: [
+    { long_name: city, short_name: city, types: ["locality", "political"] },
+    { long_name: "United States", short_name: "US", types: ["country", "political"] },
+  ],
+});
+
+function flight(id: number, from: string, to: string, number = 123, date = "2030-05-21"): Block {
+  return {
+    id,
+    type: "flight",
+    flightInfo: { airline: { iata: "XY", name: "Example Air" }, number },
+    depart: {
+      type: "depart",
+      date,
+      time: "08:10",
+      airport: { iata: from, name: `${from} airport` },
+    },
+    arrive: { type: "arrive", date, time: "11:20", airport: { iata: to, name: `${to} airport` } },
+  } as Block;
+}
+
+function fixture(flights: Block[] = [flight(1, "DEN", "SEA"), flight(2, "SEA", "BOS")]): TripPlan {
+  return {
+    id: 1,
+    key: "trip",
+    title: "Flight test",
+    userId: 1,
+    privacy: "private",
+    startDate: "2030-05-19",
+    endDate: "2030-05-24",
+    days: 6,
+    placeCount: 1,
+    schemaVersion: 2,
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+    contributors: [],
+    itinerary: {
+      sections: [
+        {
+          id: 10,
+          type: "flights",
+          mode: "placeList",
+          heading: "Flights",
+          date: null,
+          blocks: flights,
+        },
+        {
+          id: 20,
+          type: "normal",
+          mode: "dayPlan",
+          heading: "",
+          date: "2030-05-19",
+          blocks: [
+            {
+              id: 30,
+              type: "place",
+              place: {
+                name: "Example Hotel",
+                place_id: "ChIJ_hotel",
+                geometry: { location: { lat: 41.88, lng: -87.63 } },
+              },
+            },
+          ],
+        },
+      ],
+    },
+  };
+}
+
+function makeFakeContext(
+  trip: TripPlan,
+  options: {
+    predictions?: Record<string, PlaceSuggestion[]>;
+    places?: Record<string, PlaceData>;
+  } = {},
+): { ctx: AppContext; submittedOps: Json0Op[][]; currentTrip: () => TripPlan; queries: string[] } {
+  const entry: CacheEntry = { snapshot: structuredClone(trip), version: 1, geos: [] };
+  const submittedOps: Json0Op[][] = [];
+  const queries: string[] = [];
+  const client = {
+    isSubscribed: true,
+    version: 1,
+    async submit(ops: Json0Op[]) {
+      submittedOps.push(ops);
+      this.version += 1;
+    },
+  };
+  const ctx = {
+    userId: 42,
+    pool: { get: () => client },
+    tripCache: {
+      get: async () => entry.snapshot,
+      getEntry: async () => entry,
+      applyLocalOp: (_tripKey: string, ops: Json0Op[]) => {
+        entry.snapshot = applyOp(entry.snapshot, ops);
+      },
+      invalidate: () => {},
+    },
+    rest: {
+      searchPlacesAutocomplete: async ({ input }: { input: string }) => {
+        queries.push(input);
+        return options.predictions?.[input] ?? [];
+      },
+      getPlaceDetails: async (placeId: string) => options.places![placeId]!,
+    },
+  } as unknown as AppContext;
+  return { ctx, submittedOps, currentTrip: () => entry.snapshot, queries };
+}
+
+const text = (result: { content: Array<{ text: string }> }) => result.content[0]!.text;
+
+describe("buildFlightBlock", () => {
+  it("matches the shape of a flight added in the Wanderlog web app", () => {
+    const block = buildFlightBlock(42, {
+      airline: { iata: "EX", icao: "SMP", name: "Sample Airways" },
+      number: 456,
+      depart: { date: "2030-05-19", time: "09:30", airport: { iata: "ORD" } },
+      arrive: { date: "2030-05-19", time: "11:05", airport: { iata: "DEN" } },
+    }) as unknown as Record<string, unknown>;
+
+    expect(Object.keys(block)).toEqual([
+      "id",
+      "type",
+      "flightInfo",
+      "depart",
+      "arrive",
+      "addedBy",
+      "text",
+      "travelerNames",
+      "confirmationNumber",
+      "attachments",
+    ]);
+    expect(block.flightInfo).toEqual({
+      airline: { iata: "EX", icao: "SMP", name: "Sample Airways", localizedName: "Sample Airways" },
+      number: 456,
+    });
+    expect(block.depart).toMatchObject({ type: "depart", date: "2030-05-19", time: "09:30" });
+    expect(block.arrive).toMatchObject({ type: "arrive", date: "2030-05-19", time: "11:05" });
+    expect(block.addedBy).toEqual({ type: "user", userId: 42 });
+    expect(block.text).toEqual({ ops: [{ insert: "\n" }] });
+    expect(block.travelerNames).toEqual([]);
+    expect(block.confirmationNumber).toBe("");
+  });
+
+  it("omits the ICAO code when none is given", () => {
+    const block = buildFlightBlock(1, {
+      airline: { iata: "XY", name: "Example Air" },
+      number: 123,
+      depart: { date: "2030-05-21", time: "08:10" },
+      arrive: { date: "2030-05-21", time: "11:20" },
+    }) as FlightBlock;
+    expect(block.flightInfo?.airline).toEqual({
+      iata: "XY",
+      name: "Example Air",
+      localizedName: "Example Air",
+    });
+  });
+});
+
+describe("sectionInsertOp for flights", () => {
+  it("appends to the existing Flights section", () => {
+    const trip = fixture();
+    const block = flight(3, "BOS", "ORD", 789, "2030-05-24");
+    const next = applyOp(trip, [sectionInsertOp(trip, "flights", block)]);
+    expect(next.itinerary.sections[0]!.blocks.map((b) => b.id)).toEqual([1, 2, 3]);
+  });
+
+  it("creates a Flights section when the trip has none", () => {
+    const trip = fixture();
+    trip.itinerary.sections.shift();
+    const next = applyOp(trip, [sectionInsertOp(trip, "flights", flight(3, "BOS", "ORD"))]);
+    const section = next.itinerary.sections.find((s) => s.type === "flights")!;
+    expect(section.heading).toBe("Flights");
+    expect(section.blocks).toHaveLength(1);
+  });
+});
+
+describe("resolveFlightRef", () => {
+  it("treats a shared flight number as ambiguous until a route is given", () => {
+    const trip = fixture();
+    expect(resolveFlightRef(trip, "XY123").kind).toBe("ambiguous");
+    const leg = resolveFlightRef(trip, "XY 123 SEA-BOS");
+    expect(leg.kind).toBe("unique");
+    expect(leg.kind === "unique" && leg.match.block.id).toBe(2);
+    const byOneAirport = resolveFlightRef(trip, "XY123 from DEN");
+    expect(byOneAirport.kind === "unique" && byOneAirport.match.block.id).toBe(1);
+  });
+
+  it("resolves a unique code with or without a space", () => {
+    const trip = fixture([flight(5, "ORD", "DEN", 456)]);
+    trip.itinerary.sections[0]!.blocks[0] = {
+      ...trip.itinerary.sections[0]!.blocks[0]!,
+      flightInfo: { airline: { iata: "EX", name: "Sample Airways" }, number: 456 },
+    } as Block;
+    expect(resolveFlightRef(trip, "EX456").kind).toBe("unique");
+    expect(resolveFlightRef(trip, "ex 456").kind).toBe("unique");
+    expect(resolveFlightRef(trip, "the flight").kind).toBe("unique");
+  });
+
+  it("falls back to place references for non-flight refs", () => {
+    const result = resolveFlightRef(fixture(), "Example Hotel");
+    expect(result.kind === "unique" && result.match.block.type).toBe("place");
+  });
+});
+
+describe("addFlightInputSchema", () => {
+  it("validates codes and airports", () => {
+    const base = {
+      trip_key: "trip",
+      airline_name: "Demo Airlines",
+      from_airport: "BOS",
+      to_airport: "ORD",
+      depart_date: "2030-05-24",
+      depart_time: "07:15",
+      arrive_date: "2030-05-24",
+      arrive_time: "09:40",
+    };
+    const ok = (overrides: Record<string, string>) =>
+      Object.entries({ ...base, flight: "ZZ789", ...overrides }).every(
+        ([key, value]) =>
+          (addFlightInputSchema as Record<string, { safeParse(v: unknown): { success: boolean } }>)[
+            key
+          ]!.safeParse(value).success,
+      );
+    expect(ok({})).toBe(true);
+    expect(ok({ flight: "ZZ 789" })).toBe(true);
+    expect(ok({ flight: "Demo Airlines 789" })).toBe(false);
+    expect(ok({ from_airport: "Boston" })).toBe(false);
+    expect(ok({ depart_time: "24:10" })).toBe(false);
+  });
+});
+
+describe("addFlight", () => {
+  const predictions: Record<string, PlaceSuggestion[]> = {
+    "BOS airport": [
+      { description: "Harbor Hotel", place_id: "hotel", types: ["lodging"] },
+      { description: "Boston Logan International Airport", place_id: "bos", types: ["airport"] },
+    ],
+    "ORD airport": [{ description: "Chicago Airport", place_id: "ord", types: ["airport"] }],
+  };
+  const places: Record<string, PlaceData> = {
+    bos: airportPlace("Boston Logan International Airport", "Boston", "bos"),
+    ord: airportPlace("Chicago O'Hare International Airport", "Chicago", "ord"),
+  };
+  const args = {
+    trip_key: "trip",
+    flight: "ZZ 789",
+    airline_name: "Demo Airlines",
+    airline_icao: "dmo",
+    from_airport: "bos",
+    to_airport: "ORD",
+    depart_date: "2030-05-24",
+    depart_time: "07:15",
+    arrive_date: "2030-05-24",
+    arrive_time: "09:40",
+    confirmation_number: "ABC123",
+  };
+
+  it("adds a flight with airports pinned to airport places", async () => {
+    const fake = makeFakeContext(fixture(), { predictions, places });
+    const result = await addFlight(fake.ctx, args);
+
+    expect(result.isError).toBeUndefined();
+    expect(text(result)).toContain("BOS (Boston Logan International Airport) 2030-05-24 07:15");
+    expect(fake.queries.sort()).toEqual(["BOS airport", "ORD airport"]);
+    expect(fake.submittedOps).toHaveLength(1);
+    expect(fake.submittedOps[0]![0]!.p).toEqual(["itinerary", "sections", 0, "blocks", 2]);
+
+    const added = fake.currentTrip().itinerary.sections[0]!.blocks[2] as FlightBlock;
+    expect(added.flightInfo).toEqual({
+      airline: { iata: "ZZ", icao: "DMO", name: "Demo Airlines", localizedName: "Demo Airlines" },
+      number: 789,
+    });
+    expect(added.depart).toMatchObject({
+      type: "depart",
+      date: "2030-05-24",
+      time: "07:15",
+      airport: { iata: "BOS", name: "Boston Logan International Airport", cityName: "Boston" },
+    });
+    expect(added.depart?.airport?.googlePlace?.name).toBe("Boston Logan International Airport");
+    expect(added.arrive?.airport?.iata).toBe("ORD");
+    expect(added.confirmationNumber).toBe("ABC123");
+  });
+
+  it("accepts an arrival that is earlier in local time than the departure", async () => {
+    const fake = makeFakeContext(fixture(), { predictions, places });
+    const result = await addFlight(fake.ctx, { ...args, arrive_time: "00:30" });
+    expect(result.isError).toBeUndefined();
+  });
+
+  it("uses the search override for the airport pin", async () => {
+    const fake = makeFakeContext(fixture(), {
+      predictions: { ...predictions, "Boston Logan airport": predictions["BOS airport"]! },
+      places,
+    });
+    await addFlight(fake.ctx, { ...args, from_airport_search: "Boston Logan airport" });
+    expect(fake.queries).toContain("Boston Logan airport");
+  });
+
+  it("refuses to add the same flight twice", async () => {
+    const fake = makeFakeContext(fixture(), { predictions, places });
+    await addFlight(fake.ctx, args);
+    const again = await addFlight(fake.ctx, args);
+    expect(again.isError).toBe(true);
+    expect(text(again)).toContain("already in the trip");
+    expect(fake.submittedOps).toHaveLength(1);
+  });
+
+  it("reports an airport that cannot be found without submitting", async () => {
+    const fake = makeFakeContext(fixture(), { predictions: {}, places });
+    const result = await addFlight(fake.ctx, args);
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain('No airport found for "BOS airport"');
+    expect(fake.submittedOps).toHaveLength(0);
+  });
+});
+
+describe("editFlight", () => {
+  it("edits one leg of a multi-leg flight picked by route", async () => {
+    const fake = makeFakeContext(fixture());
+    const result = await editFlight(fake.ctx, {
+      trip_key: "trip",
+      flight: "XY123 SEA-BOS",
+      depart_time: "12:05",
+      arrive_time: "15:40",
+    });
+    expect(result.isError).toBeUndefined();
+    expect(fake.submittedOps[0]).toEqual([
+      { p: ["itinerary", "sections", 0, "blocks", 1, "depart", "time"], oi: "12:05", od: "08:10" },
+      { p: ["itinerary", "sections", 0, "blocks", 1, "arrive", "time"], oi: "15:40", od: "11:20" },
+    ]);
+    const legs = fake.currentTrip().itinerary.sections[0]!.blocks as FlightBlock[];
+    expect(legs[0]!.depart?.time).toBe("08:10");
+    expect(legs[1]!.depart?.time).toBe("12:05");
+  });
+
+  it("lists both legs instead of guessing when the route is missing", async () => {
+    const fake = makeFakeContext(fixture());
+    const result = await editFlight(fake.ctx, {
+      trip_key: "trip",
+      flight: "XY123",
+      depart_time: "12:05",
+    });
+    expect(text(result)).toContain("DEN → SEA");
+    expect(text(result)).toContain("SEA → BOS");
+    expect(fake.submittedOps).toHaveLength(0);
+  });
+});
+
+describe("getBlockJson", () => {
+  it("does not expose raw IDs", async () => {
+    const trip = fixture([flight(123456789, "ORD", "DEN", 456)]);
+    const depart = (trip.itinerary.sections[0]!.blocks[0] as FlightBlock).depart!;
+    depart.airport!.googlePlace = airportPlace("ORD", "Chicago", "ChIJexamplePlaceId0001");
+    const fake = makeFakeContext(trip);
+    const result = await getBlockJson(fake.ctx, { trip_key: "trip", ref: "the flight" });
+    expect(result.isError).toBeUndefined();
+    expect(text(result)).not.toContain("123456789");
+    expect(text(result)).not.toContain("ChIJ");
+    expect(text(result)).toContain('"iata": "ORD"');
+  });
+});
