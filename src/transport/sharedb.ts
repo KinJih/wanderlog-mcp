@@ -7,7 +7,7 @@ import type { TripPlan } from "../types.js";
 
 export type { Json0Op };
 
-export const WS_TIMEOUT_MS = 120_000;
+export const WS_TIMEOUT_MS = 300_000;
 
 type InitFrame = {
   a: "init";
@@ -81,6 +81,10 @@ export class ShareDBClient extends EventEmitter {
   private subscribePromise?: Promise<TripPlan>;
   private reconnectTimer?: NodeJS.Timeout;
 
+  private get timeoutMs(): number {
+    return this.config.wsTimeoutMs ?? WS_TIMEOUT_MS;
+  }
+
   constructor(
     private readonly config: Config,
     private readonly tripKey: string,
@@ -151,7 +155,7 @@ export class ShareDBClient extends EventEmitter {
 
       const handshakeTimeout = setTimeout(() => {
         fail(new WanderlogError("ShareDB handshake timeout", "ws_timeout"));
-      }, WS_TIMEOUT_MS);
+      }, this.timeoutMs);
 
       ws.on("message", (raw) => {
         if (isStale()) return;
@@ -413,7 +417,7 @@ export class ShareDBClient extends EventEmitter {
           this.subscribePending = undefined;
           reject(new WanderlogError("Subscribe timeout", "subscribe_timeout"));
         }
-      }, WS_TIMEOUT_MS);
+      }, this.timeoutMs);
       const pending = { resolve, reject, timer };
       this.subscribePending = pending;
       try {
@@ -467,7 +471,7 @@ export class ShareDBClient extends EventEmitter {
           this.pendingOps.delete(seq);
           reject(new WanderlogError("Submit op timeout", "submit_timeout"));
         }
-      }, WS_TIMEOUT_MS);
+      }, this.timeoutMs);
       this.pendingOps.set(seq, { resolve, reject, timer });
       try {
         this.send(frame);

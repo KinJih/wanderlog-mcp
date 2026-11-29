@@ -4,7 +4,7 @@ import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { NOTE_MARKDOWN_HINT } from "../rich-text.js";
 import type { TripPlan } from "../types.js";
-import { NOTE_REF_HINT, findBlockCandidates, pickUniqueBlock } from "./block-ref.js";
+import { NOTE_REF_HINT, countPlacements, positionIndex, resolveAnchor } from "./block-ref.js";
 import {
   buildNoteBlock,
   describeSection,
@@ -85,8 +85,7 @@ export async function addNote(
   args: Args,
 ): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
   try {
-    const placements = [args.position, args.before, args.after].filter((v) => v !== undefined);
-    if (placements.length > 1) {
+    if (countPlacements(args) > 1) {
       throw new WanderlogValidationError("Provide at most one of position, before, or after.");
     }
     const userId = requireUserId(ctx);
@@ -124,13 +123,9 @@ function resolveInsertion(trip: TripPlan, args: Args): { target: TargetSection; 
   if (anchorRef === undefined) {
     const target = findBlockTargetSection(trip, args, "note");
     const count = target.section.blocks.length;
-    if (args.position !== undefined && args.position > count + 1) {
-      throw new WanderlogValidationError(
-        `Position ${args.position} is outside ${target.label}, which has ${count} blocks.`,
-        `Use a position from 1 to ${count + 1} (${count + 1} appends).`,
-      );
-    }
-    return { target, index: args.position !== undefined ? args.position - 1 : count };
+    const index =
+      args.position !== undefined ? positionIndex(args.position, count, target.label) : count;
+    return { target, index };
   }
 
   const relation = args.before !== undefined ? "before" : "after";
@@ -138,21 +133,16 @@ function resolveInsertion(trip: TripPlan, args: Args): { target: TargetSection; 
     args.day !== undefined || args.section !== undefined
       ? findBlockTargetSection(trip, args, "note")
       : undefined;
-  const candidates = findBlockCandidates(trip, anchorRef);
-  const inScope = scoped
-    ? candidates.filter((candidate) => candidate.section.id === scoped.section.id)
-    : candidates;
-  if (scoped && candidates.length > 0 && inScope.length === 0) {
-    throw new WanderlogValidationError(
-      `"${anchorRef}" is not in ${scoped.label}.`,
-      "Drop day/section to use the block's own day or section, or pick a block in the target.",
-    );
-  }
-  const anchor = pickUniqueBlock(trip, anchorRef, `${relation} target`, inScope);
+  const { anchor, index } = resolveAnchor(
+    trip,
+    anchorRef,
+    relation,
+    scoped && { sectionId: scoped.section.id, label: scoped.label },
+  );
   const target: TargetSection = scoped ?? {
     index: anchor.sectionIndex,
     section: anchor.section,
     label: describeSection(anchor.section),
   };
-  return { target, index: relation === "before" ? anchor.blockIndex : anchor.blockIndex + 1 };
+  return { target, index };
 }

@@ -3,7 +3,7 @@ import type { CacheEntry } from "../cache/trip-cache.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
-import { type DeltaOp, LINE_FORMATS, markdownToDelta } from "../rich-text.js";
+import { type DeltaOp, LINE_FORMATS, deltaPlainText, markdownToDelta } from "../rich-text.js";
 import type {
   AirportEndpoint,
   Block,
@@ -736,6 +736,43 @@ export function buildNoteReplaceDelta(
   }
   if (Object.keys(format).length > 0) ops.push({ retain: 1, attributes: format });
   return ops;
+}
+
+/**
+ * Appends inline text to the end of an existing note, after a space, without
+ * touching the existing text or formatting. Text starting with punctuation
+ * (". Free.") attaches directly, so a note written without a final full stop
+ * can be continued as a new sentence. The insert goes ahead of the
+ * document's trailing newline, which keeps the last line's list format. An
+ * empty note is replaced instead, so it doesn't start with a stray space.
+ */
+export function buildNoteAppendDelta(
+  existing: QuillDelta | undefined,
+  text: string,
+): Array<Record<string, unknown>> {
+  const before = normalizeNote(deltaPlainText(existing));
+  if (before.trim() === "") return buildNoteReplaceDelta(existing, text);
+
+  const lastOp = existing?.ops?.at(-1);
+  const keepsTerminator = typeof lastOp?.insert === "string" && lastOp.insert.endsWith("\n");
+  const length = quillLength(existing);
+  const ops: DeltaOp[] = [{ retain: keepsTerminator ? length - 1 : length }];
+  const separator = appendSeparator(before, text);
+  ops.push(...markdownToDelta(`${separator}${normalizeNote(text)}`, { blocks: false }));
+  if (!keepsTerminator) ops.push({ insert: "\n" });
+  return ops;
+}
+
+/** Plain text a note has after buildNoteAppendDelta. */
+export function appendedNotePlainText(existing: QuillDelta | undefined, text: string): string {
+  const before = normalizeNote(deltaPlainText(existing));
+  const added = deltaPlainText(markdownToDelta(normalizeNote(text), { blocks: false }));
+  if (before.trim() === "") return normalizeNote(deltaPlainText(markdownToDelta(text)));
+  return `${before}${appendSeparator(before, text)}${added}`;
+}
+
+function appendSeparator(before: string, text: string): string {
+  return /\s$/.test(before) || /^[.,;:!?)]/.test(text) ? "" : " ";
 }
 
 /** Note text as a fresh Quill document, with the trailing newline Quill expects. */

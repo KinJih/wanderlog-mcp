@@ -199,6 +199,7 @@ of places. A complete itinerary uses these building blocks:
   5. wanderlog_add_expense — add estimated costs for meals, entrance fees, transport passes.
      Link each expense to its place for budget tracking.
   6. wanderlog_annotate_place — update an existing place with a note, start/end time, or both.
+     Use append_note to add to a note someone already wrote instead of rewriting it.
   7. wanderlog_search_guides + wanderlog_get_guide — when the user wants inspiration ("give
      me an itinerary I can copy", "what guides exist for Vietnam"), call search_guides FIRST
      to list curated user-written guides for the destination, then get_guide with the chosen

@@ -18,12 +18,14 @@ The agent calls the tools, interleaves places and notes for each day, adds hotel
 
 ## What's New (Unreleased)
 
+- `wanderlog_add_place` takes the same `position` / `before` / `after` placement as `wanderlog_add_note`, so a place can go straight into the middle of a day.
+- `wanderlog_annotate_place` has `append_note`, which adds text to the end of a place's existing note without rewriting it, keeping the original words and formatting.
 - `wanderlog_add_note` can place a note at a 1-based `position` or `before`/`after` a place, reservation or another note, instead of only appending; with `before`/`after` alone, the note goes into that block's day.
 - `wanderlog_move_block` moves notes and accepts notes as `before`/`after` targets. Notes are referenced as `"note: <part of its text>"`; repeated wording is narrowed to the day of the other block.
 - `wanderlog_add_flight` adds a flight leg to the Flights section from its code, airline name, IATA airport codes and times; `wanderlog_edit_flight` changes a flight's times in place. Legs that share a flight number are picked by route.
 - `wanderlog_get_block_json` shows the stored fields of one block (flight, hotel, place…) that `wanderlog_get_trip` does not display, with internal IDs removed.
 - `start_time`/`end_time` accept ranges that run past midnight, as the Wanderlog web app does.
-- WebSocket handshake, subscribe and submit now wait up to 120 s instead of 10 s; Wanderlog has been seen taking ~1 min to answer a subscribe.
+- WebSocket handshake, subscribe and submit now wait up to 300 s instead of 10 s (set `WANDERLOG_WS_TIMEOUT_MS` to change it); Wanderlog has been seen taking over 2 min to answer a subscribe for a large trip.
 - Place and custom-list ordering tools support explicit 1-based positions with safe boundary validation.
 - `wanderlog_move_place` moves an existing place between custom lists and itinerary days while preserving its complete metadata.
 - Custom-list lifecycle operations now reject duplicate or ambiguous section headings instead of silently changing the first match.
@@ -114,7 +116,7 @@ and a ryokan in Shinjuku."
 | `wanderlog_get_guide`                 | Read the full content of a public Wanderlog guide (sections, places, notes)                                     |
 | `wanderlog_search_hotels`             | Search Wanderlog's hotel aggregator (airbnb/expedia/google/kayak) with per-vendor deal comparison               |
 | `wanderlog_create_trip`               | Create a new trip with destination + date range                                                                 |
-| `wanderlog_add_place`                 | Add a place to a specific day or general list                                                                   |
+| `wanderlog_add_place`                 | Add a place to a specific day or general list, appended or placed before/after a block or at a position         |
 | `wanderlog_add_note`                  | Add a note (transit tips, booking info, local advice), appended or placed before/after a block or at a position |
 | `wanderlog_edit_note`                 | Find-and-replace text in notes, place annotations, and checklists                                               |
 | `wanderlog_remove_note`               | Remove a standalone note block by natural-language reference                                                    |
@@ -130,7 +132,7 @@ and a ryokan in Shinjuku."
 | `wanderlog_list_expenses`             | List budget expenses, optionally filtered by description / date / amount / currency                             |
 | `wanderlog_remove_expense`            | Remove a budget expense by description (with optional date / amount / currency filters)                         |
 | `wanderlog_edit_expense`              | Change a budget expense's description, amount, currency, category, or date                                      |
-| `wanderlog_annotate_place`            | Update an existing place with a note, start/end time, or both                                                   |
+| `wanderlog_annotate_place`            | Update an existing place with a note (replace or append), start/end time, or both                               |
 | `wanderlog_remove_place`              | Remove a place by natural-language reference                                                                    |
 | `wanderlog_move_block`                | Move an existing place, reservation, or note within its current section                                         |
 | `wanderlog_move_place`                | Move an existing place to another undated list or itinerary day, preserving its metadata                        |

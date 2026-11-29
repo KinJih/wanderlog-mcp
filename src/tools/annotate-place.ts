@@ -7,7 +7,9 @@ import { deltaPlainText, markdownToDelta, NOTE_MARKDOWN_HINT } from "../rich-tex
 import { isPlaceBlock, type QuillDelta } from "../types.js";
 import { extractDeltaText } from "./remove-note.js";
 import {
+  appendedNotePlainText,
   assertBlockAtPath,
+  buildNoteAppendDelta,
   buildNoteReplaceDelta,
   findBlockById,
   normalizeNote,
@@ -27,7 +29,14 @@ export const annotatePlaceInputSchema = {
     .string()
     .optional()
     .describe(
-      `Set or replace the inline note on this place. Practical context: transit, tips, timing, what to see. ${NOTE_MARKDOWN_HINT} To keep existing formatting, start from the note as wanderlog_get_trip renders it (Markdown, detailed format, minus the six spaces it indents continuation lines with) and write it back whole.`,
+      `Set or replace the inline note on this place. Practical context: transit, tips, timing, what to see. ${NOTE_MARKDOWN_HINT} To keep existing formatting, start from the note as wanderlog_get_trip renders it (Markdown, detailed format, minus the six spaces it indents continuation lines with) and write it back whole. To add to a note without rewriting it, use append_note instead.`,
+    ),
+  append_note: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Text to add to the end of the place's existing note, after a space. Start it with punctuation (e.g. \". Free.\") to attach it directly, such as to finish a note that lacks a full stop. The existing text and its formatting are left untouched; if the place has no note, this becomes the note. Inline Markdown (bold, italic, links) is supported. Cannot be combined with 'note'.",
     ),
   start_time: z
     .string()
@@ -46,7 +55,8 @@ Updates an existing place in a Wanderlog trip with an inline note, start/end tim
 Use this to enrich places that were already added — set practical context, scheduled times,
 or both in one call.
 
-At least one of note, start_time, or end_time must be provided.
+At least one of note, append_note, start_time, or end_time must be provided. Use append_note to
+add text to a note someone else wrote while keeping their words and formatting exactly.
 
 The place is resolved by natural-language reference (same syntax as wanderlog_remove_place).
 If ambiguous, returns a disambiguation list without making changes.
@@ -56,6 +66,7 @@ type Args = {
   trip_key: string;
   place: string;
   note?: string;
+  append_note?: string;
   start_time?: string;
   end_time?: string;
 };
@@ -66,10 +77,13 @@ export async function annotatePlace(
 ): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
   try {
     validateTimeInputs(args.start_time, args.end_time);
-    if (!args.note && !args.start_time && !args.end_time) {
+    if (!args.note && !args.append_note && !args.start_time && !args.end_time) {
       throw new WanderlogValidationError(
-        "At least one of note, start_time, or end_time must be provided",
+        "At least one of note, append_note, start_time, or end_time must be provided",
       );
+    }
+    if (args.note && args.append_note) {
+      throw new WanderlogValidationError("Provide either note or append_note, not both.");
     }
 
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
@@ -109,7 +123,8 @@ export async function annotatePlace(
         ? resolved.match.block.place.name
         : `block #${blockId}`;
 
-      if (args.note) {
+      let expectedNote: string | undefined;
+      if (args.note || args.append_note) {
         const current = findBlockById(entry.snapshot, blockId);
         if (!current) throw new WanderlogError("Place moved or was removed", "stale_target");
         const target = assertBlockAtPath(
@@ -118,6 +133,10 @@ export async function annotatePlace(
           current.blockIndex,
           blockId,
         );
+        const existingText = (target as { text?: QuillDelta }).text;
+        expectedNote = args.note
+          ? normalizeNote(deltaPlainText(markdownToDelta(args.note)))
+          : appendedNotePlainText(existingText, args.append_note!);
         const textOps: Json0Op[] = [
           {
             p: [
@@ -129,7 +148,9 @@ export async function annotatePlace(
               "text",
             ],
             t: "rich-text",
-            o: buildNoteReplaceDelta((target as { text?: QuillDelta }).text, args.note),
+            o: args.note
+              ? buildNoteReplaceDelta(existingText, args.note)
+              : buildNoteAppendDelta(existingText, args.append_note!),
           },
         ];
         await submit(textOps);
@@ -174,7 +195,7 @@ export async function annotatePlace(
       // Equality, not `includes`: an appended note still contains the new text.
       const noteText = normalizeNote(extractDeltaText(record.text as QuillDelta | undefined));
       if (
-        (args.note && noteText !== normalizeNote(deltaPlainText(markdownToDelta(args.note)))) ||
+        (expectedNote !== undefined && noteText !== expectedNote) ||
         (args.start_time && record.startTime !== args.start_time) ||
         (args.end_time && record.endTime !== args.end_time)
       ) {
@@ -188,9 +209,10 @@ export async function annotatePlace(
     if (args.start_time) {
       parts.push(`Time: ${args.start_time}${args.end_time ? `–${args.end_time}` : ""}.`);
     }
-    if (args.note) {
-      const preview = args.note.length > 60 ? `${args.note.slice(0, 57)}…` : args.note;
-      parts.push(`Note: "${preview}"`);
+    const written = args.note ?? args.append_note;
+    if (written) {
+      const preview = written.length > 60 ? `${written.slice(0, 57)}…` : written;
+      parts.push(`${args.note ? "Note" : "Appended to note"}: "${preview}"`);
     }
     return { content: [{ type: "text", text: parts.join(" ") }] };
   } catch (err) {

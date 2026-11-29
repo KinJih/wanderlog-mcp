@@ -113,3 +113,45 @@ export function pickUniqueBlock(
   }
   return candidates[0]!;
 }
+
+export type Placement = { position?: number; before?: string; after?: string };
+
+export function countPlacements(placement: Placement): number {
+  return [placement.position, placement.before, placement.after].filter((v) => v !== undefined)
+    .length;
+}
+
+/** Index for a new block at a 1-based position; `count + 1` appends. */
+export function positionIndex(position: number, count: number, label: string): number {
+  if (position > count + 1) {
+    throw new WanderlogValidationError(
+      `Position ${position} is outside ${label}, which has ${count} blocks.`,
+      `Use a position from 1 to ${count + 1} (${count + 1} appends).`,
+    );
+  }
+  return position - 1;
+}
+
+/**
+ * Where a new block goes relative to an anchor block. With `scope`, the anchor
+ * must be in that section; without it, the anchor's own section is used.
+ */
+export function resolveAnchor(
+  trip: TripPlan,
+  ref: string,
+  relation: "before" | "after",
+  scope?: { sectionId: number; label: string },
+): { anchor: PlaceRefMatch; index: number } {
+  const candidates = findBlockCandidates(trip, ref);
+  const inScope = scope
+    ? candidates.filter((candidate) => candidate.section.id === scope.sectionId)
+    : candidates;
+  if (scope && candidates.length > 0 && inScope.length === 0) {
+    throw new WanderlogValidationError(
+      `"${ref}" is not in ${scope.label}.`,
+      "Drop day/section to use the block's own day or section, or pick a block in the target.",
+    );
+  }
+  const anchor = pickUniqueBlock(trip, ref, `${relation} target`, inScope);
+  return { anchor, index: relation === "before" ? anchor.blockIndex : anchor.blockIndex + 1 };
+}
