@@ -6,6 +6,11 @@ import {
   addChecklistDescription,
   addChecklistInputSchema,
 } from "./tools/add-checklist.js";
+import {
+  addChecklistItem,
+  addChecklistItemDescription,
+  addChecklistItemInputSchema,
+} from "./tools/add-checklist-item.js";
 import { addExpense, addExpenseDescription, addExpenseInputSchema } from "./tools/add-expense.js";
 import {
   annotatePlace,
@@ -492,6 +497,18 @@ export function buildServer(ctx: AppContext): McpServer {
     },
     requireAuth(ctx, async (args) =>
       setChecklistItem(ctx, args as Parameters<typeof setChecklistItem>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_add_checklist_item",
+    {
+      title: "Add items to an existing checklist in a Wanderlog trip",
+      description: addChecklistItemDescription,
+      inputSchema: addChecklistItemInputSchema,
+    },
+    requireAuth(ctx, async (args) =>
+      addChecklistItem(ctx, args as Parameters<typeof addChecklistItem>[1]),
     ),
   );
 

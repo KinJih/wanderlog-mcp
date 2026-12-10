@@ -50,6 +50,7 @@ or "Trip Preparations". When both are provided, "section" takes precedence. Omit
 to the default "Places to visit" list.
 
 Returns a confirmation including the checklist title and item count.
+Use wanderlog_add_checklist_item to append items to an existing checklist.
 `.trim();
 
 type Args = {

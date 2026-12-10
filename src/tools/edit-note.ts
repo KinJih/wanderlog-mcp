@@ -2,12 +2,14 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogNotFoundError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
-import { resolveDay } from "../resolvers/day.js";
-import type { ChecklistBlock, NoteBlock, QuillDelta, TripPlan } from "../types.js";
+import type { NoteBlock, QuillDelta, TripPlan } from "../types.js";
 import { isChecklistBlock, isPlaceBlock } from "../types.js";
 import { markdownToDelta } from "../rich-text.js";
-import { findDaySectionByDate, submitOp } from "./shared.js";
+import { describeSection, submitOp } from "./shared.js";
 import { extractDeltaText } from "./remove-note.js";
+import { resolveSectionIndices } from "./set-checklist-item.js";
+
+const editNoteTargetSchema = z.enum(["note", "place_note", "checklist_title", "checklist_item"]);
 
 export const editNoteInputSchema = {
   trip_key: z.string().min(1).describe("The trip to edit."),
@@ -26,7 +28,20 @@ export const editNoteInputSchema = {
     .string()
     .optional()
     .describe(
-      "Optional day to search. Accepts 'day 2', 'May 4', or ISO '2026-05-04'. Omit to search the entire trip.",
+      "Optional day to search. Accepts 'day 2', 'May 4', or ISO '2026-05-04'. If 'section' is also provided, the section takes precedence.",
+    ),
+  section: z.string().min(1).optional().describe("Optional list or section name to search."),
+  checklist: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Case-insensitive substring of a checklist title. Searches only matching checklists.",
+    ),
+  target: editNoteTargetSchema
+    .optional()
+    .describe(
+      "Limit the search to freestanding notes, place annotations, checklist titles, or checklist items.",
     ),
 };
 
@@ -36,20 +51,32 @@ Edits note content in a Wanderlog trip by finding and replacing a substring.
 Searches across freestanding notes, place annotations, and checklist titles and items.
 The match is case-insensitive. If exactly one match is found, the replacement is made in place.
 If no matches are found, an error is returned. If multiple matches are found, a numbered list
-of previews is returned — call again with a more specific substring.
+of previews with locations is returned. Retry with a more specific substring or narrow the search
+with 'target' (text kind), 'checklist' (title substring), 'section' (list name) or 'day'.
 
-Use the optional 'day' filter to limit the search to a specific day.
+'section' takes precedence over 'day'. The 'checklist' filter searches only checklist titles and items.
+To rename a checklist, use old_text = 'Packing list', new_text = 'Travel essentials' and
+target = 'checklist_title'. Add 'checklist' or 'section' if needed to identify the title.
 `.trim();
 
-type Args = {
+type TargetKind = z.infer<typeof editNoteTargetSchema>;
+
+type EditFilters = {
+  day?: string;
+  section?: string;
+  checklist?: string;
+  target?: TargetKind;
+};
+
+type Args = EditFilters & {
   trip_key: string;
   old_text: string;
   new_text: string;
-  day?: string;
 };
 
 type RichTextTarget = {
   kind: "rich-text";
+  targetKind: Exclude<TargetKind, "checklist_title">;
   label: string;
   preview: string;
   sectionIndex: number;
@@ -62,6 +89,7 @@ type RichTextTarget = {
 
 type PlainTarget = {
   kind: "plain";
+  targetKind: "checklist_title";
   label: string;
   preview: string;
   sectionIndex: number;
@@ -99,35 +127,35 @@ function matchInDelta(
   return { offset: matchStart, matchedLen: lowerQuery.length, crossesBoundary };
 }
 
-export function findEditTargets(trip: TripPlan, query: string, day?: string): EditTarget[] {
+export function findEditTargets(
+  trip: TripPlan,
+  query: string,
+  filter: EditFilters | string = {},
+): EditTarget[] {
+  const filters = typeof filter === "string" ? { day: filter } : filter;
   const sections = trip.itinerary.sections;
   const targets: EditTarget[] = [];
   const lowerQuery = query.toLowerCase();
+  const titleQuery = filters.checklist?.toLowerCase();
+  const targetKind = filters.target;
 
-  let sectionIndices: number[];
-  if (day) {
-    const resolved = resolveDay(trip, day);
-    const found = findDaySectionByDate(trip, resolved.date!);
-    if (!found) return [];
-    sectionIndices = [found.index];
-  } else {
-    sectionIndices = Array.from({ length: sections.length }, (_, i) => i);
-  }
-
-  for (const si of sectionIndices) {
+  for (const si of resolveSectionIndices(trip, filters)) {
     const section = sections[si]!;
+    const location = describeSection(section).replace(/\s+/g, " ").trim().slice(0, 60);
     for (let bi = 0; bi < section.blocks.length; bi++) {
       const block = section.blocks[bi]!;
       const blockBase: (string | number)[] = ["itinerary", "sections", si, "blocks", bi];
 
       if (block.type === "note") {
+        if (titleQuery !== undefined || (targetKind && targetKind !== "note")) continue;
         const delta = (block as NoteBlock).text;
         const m = matchInDelta(delta, query);
         if (m) {
           targets.push({
             kind: "rich-text",
+            targetKind: "note",
             label: "note",
-            preview: `Note: "${previewText(extractDeltaText(delta))}"`,
+            preview: `Note: "${previewText(extractDeltaText(delta))}" (in ${location})`,
             sectionIndex: si,
             blockIndex: bi,
             fieldPath: [...blockBase, "text"],
@@ -137,14 +165,16 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
           });
         }
       } else if (isPlaceBlock(block)) {
+        if (titleQuery !== undefined || (targetKind && targetKind !== "place_note")) continue;
         const delta = block.text;
         if (delta) {
           const m = matchInDelta(delta, query);
           if (m) {
             targets.push({
               kind: "rich-text",
+              targetKind: "place_note",
               label: `"${block.place.name}" annotation`,
-              preview: `"${block.place.name}" annotation: "${previewText(extractDeltaText(delta))}"`,
+              preview: `"${block.place.name}" annotation: "${previewText(extractDeltaText(delta))}" (in ${location})`,
               sectionIndex: si,
               blockIndex: bi,
               fieldPath: [...blockBase, "text"],
@@ -155,15 +185,17 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
           }
         }
       } else if (isChecklistBlock(block)) {
-        const cb = block as ChecklistBlock;
+        const title = block.title ?? "";
+        const lowerTitle = title.toLowerCase();
+        if (titleQuery !== undefined && !lowerTitle.includes(titleQuery)) continue;
         // Checklist title (plain string)
-        const title = cb.title ?? "";
-        if (title && title.toLowerCase().includes(lowerQuery)) {
-          const offset = title.toLowerCase().indexOf(lowerQuery);
+        const offset = lowerTitle.indexOf(lowerQuery);
+        if ((!targetKind || targetKind === "checklist_title") && title && offset !== -1) {
           targets.push({
             kind: "plain",
+            targetKind: "checklist_title",
             label: "checklist title",
-            preview: `Checklist title: "${previewText(title)}"`,
+            preview: `Checklist title: "${previewText(title)}" (in ${location})`,
             sectionIndex: si,
             blockIndex: bi,
             fieldPath: [...blockBase, "title"],
@@ -173,14 +205,16 @@ export function findEditTargets(trip: TripPlan, query: string, day?: string): Ed
           });
         }
         // Checklist items
-        for (let ii = 0; ii < cb.items.length; ii++) {
-          const item = cb.items[ii]!;
+        if (targetKind && targetKind !== "checklist_item") continue;
+        for (let ii = 0; ii < block.items.length; ii++) {
+          const item = block.items[ii]!;
           const m = matchInDelta(item.text, query);
           if (m) {
             targets.push({
               kind: "rich-text",
+              targetKind: "checklist_item",
               label: "checklist item",
-              preview: `Checklist item: "${previewText(extractDeltaText(item.text))}"`,
+              preview: `Checklist item: "${previewText(extractDeltaText(item.text))}" (in ${previewText(title) ? `"${previewText(title)}" checklist, ` : "checklist, "}${location})`,
               sectionIndex: si,
               blockIndex: bi,
               fieldPath: [...blockBase, "items", ii, "text"],
@@ -204,7 +238,7 @@ export async function editNote(
   try {
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
-      const targets = findEditTargets(trip, args.old_text, args.day);
+      const targets = findEditTargets(trip, args.old_text, args);
       if (targets.length === 0) {
         throw new WanderlogNotFoundError("Note", args.old_text);
       }
@@ -214,12 +248,15 @@ export async function editNote(
           .map((target, index) => `  ${index + 1}. ${target.preview}`)
           .join("\n");
         const suffix = targets.length > 5 ? `\n  (${targets.length - 5} more…)` : "";
+        const hint = targets.some((target) => target.targetKind !== targets[0]!.targetKind)
+          ? " Narrow with 'target', 'section' or 'checklist'."
+          : "";
         return {
           response: {
             content: [
               {
                 type: "text" as const,
-                text: `"${args.old_text}" matches ${targets.length} notes:\n${lines}${suffix}\n\nCall again with a more specific substring to identify the one you want.`,
+                text: `"${args.old_text}" matches ${targets.length} notes:\n${lines}${suffix}\n\nCall again with a more specific substring to identify the one you want.${hint}`,
               },
             ],
             isError: true,

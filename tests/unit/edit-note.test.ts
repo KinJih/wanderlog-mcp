@@ -10,10 +10,67 @@ function fresh(trip: TripPlan): TripPlan {
   return structuredClone(trip);
 }
 
+const overlappingTextTrip: TripPlan = {
+  ...checklistTrip,
+  itinerary: {
+    sections: [
+      {
+        id: 1,
+        type: "normal",
+        mode: "placeList",
+        heading: "Trip Preparations",
+        date: null,
+        blocks: [
+          {
+            id: 10,
+            type: "checklist",
+            title: "Packing list",
+            items: [{ id: 11, checked: false, text: { ops: [{ insert: "Bring ID\n" }] } }],
+          },
+          {
+            id: 20,
+            type: "checklist",
+            title: "Day bag: Bring ID",
+            items: [{ id: 21, checked: true, text: { ops: [{ insert: "Bring ID\n" }] } }],
+          },
+        ],
+      },
+      {
+        id: 2,
+        type: "normal",
+        mode: "dayPlan",
+        heading: "",
+        date: "2026-06-01",
+        blocks: [
+          {
+            id: 30,
+            type: "place",
+            place: {
+              name: "Park Güell",
+              place_id: "ChIJguell",
+              geometry: { location: { lat: 41.4145, lng: 2.1527 } },
+            },
+            text: { ops: [{ insert: "Packing list\n" }] },
+          },
+        ],
+      },
+      {
+        id: 3,
+        type: "textOnly",
+        mode: "placeList",
+        heading: "Notes",
+        date: null,
+        blocks: [{ id: 40, type: "note", text: { ops: [{ insert: "Packing list\n" }] } }],
+      },
+    ],
+  },
+};
+
 function makeFakeContext(trip: TripPlan): {
   ctx: AppContext;
   submittedOps: Json0Op[][];
   invalidateCount: { value: number };
+  getSnapshot: () => TripPlan;
 } {
   const submittedOps: Json0Op[][] = [];
   const invalidateCount = { value: 0 };
@@ -42,7 +99,7 @@ function makeFakeContext(trip: TripPlan): {
     },
   } as unknown as AppContext;
 
-  return { ctx, submittedOps, invalidateCount };
+  return { ctx, submittedOps, invalidateCount, getSnapshot: () => entry.snapshot };
 }
 
 // ---------------------------------------------------------------------------
@@ -352,6 +409,129 @@ describe("editNote", () => {
   });
 });
 
+describe("editNote filters", () => {
+  const args = {
+    trip_key: overlappingTextTrip.key,
+    old_text: "Packing list",
+    new_text: "Travel essentials",
+  };
+  const titleOp = {
+    p: ["itinerary", "sections", 0, "blocks", 0, "title"],
+    od: args.old_text,
+    oi: args.new_text,
+  };
+  const replacementText = { ops: [{ insert: "Travel essentials\n" }] };
+
+  it("lists all matching kinds and their locations without submitting an op", async () => {
+    const { ctx, submittedOps, getSnapshot } = makeFakeContext(overlappingTextTrip);
+    const result = await editNote(ctx, args);
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain(
+      '  1. Checklist title: "Packing list" (in section "Trip Preparations")\n' +
+        '  2. "Park Güell" annotation: "Packing list" (in day 2026-06-01)\n' +
+        '  3. Note: "Packing list" (in section "Notes")',
+    );
+    expect(result.content[0]!.text).toContain("Narrow with 'target', 'section' or 'checklist'.");
+    expect(submittedOps).toEqual([]);
+    expect(getSnapshot()).toEqual(overlappingTextTrip);
+  });
+
+  it.each([
+    { target: "checklist_title" },
+    { checklist: "pAcKiNg" },
+    { section: "trip preparations" },
+    { section: "Trip Preparations", day: "day 1" },
+  ] as const)("edits only the title with %j", async (filter) => {
+    const { ctx, submittedOps, getSnapshot } = makeFakeContext(overlappingTextTrip);
+    const result = await editNote(ctx, { ...args, ...filter });
+
+    expect(result.isError).toBeUndefined();
+    expect(submittedOps).toEqual([[titleOp]]);
+    const expected = fresh(overlappingTextTrip);
+    Object.assign(expected.itinerary.sections[0]!.blocks[0]!, { title: args.new_text });
+    expect(getSnapshot()).toEqual(expected);
+  });
+
+  it.each([
+    { filter: { target: "place_note" }, sectionIndex: 1 },
+    { filter: { day: "day 1" }, sectionIndex: 1 },
+    { filter: { target: "note" }, sectionIndex: 2 },
+    { filter: { section: "Notes" }, sectionIndex: 2 },
+  ] as const)(
+    "edits only the matching rich text with $filter",
+    async ({ filter, sectionIndex }) => {
+      const { ctx, submittedOps, getSnapshot } = makeFakeContext(overlappingTextTrip);
+      const result = await editNote(ctx, { ...args, ...filter });
+
+      expect(result.isError).toBeUndefined();
+      expect(submittedOps).toEqual([
+        [
+          {
+            p: ["itinerary", "sections", sectionIndex, "blocks", 0, "text"],
+            t: "rich-text",
+            o: [{ delete: 12 }, { insert: "Travel essentials" }],
+          },
+        ],
+      ]);
+      const expected = fresh(overlappingTextTrip);
+      Object.assign(expected.itinerary.sections[sectionIndex]!.blocks[0]!, {
+        text: replacementText,
+      });
+      expect(getSnapshot()).toEqual(expected);
+    },
+  );
+
+  it("limits item edits to the selected checklist", async () => {
+    const { ctx, submittedOps, getSnapshot } = makeFakeContext(overlappingTextTrip);
+    const result = await editNote(ctx, {
+      ...args,
+      old_text: "Bring ID",
+      new_text: "Bring passport",
+      checklist: "DAY",
+      target: "checklist_item",
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(submittedOps).toEqual([
+      [
+        {
+          p: ["itinerary", "sections", 0, "blocks", 1, "items", 0, "text"],
+          t: "rich-text",
+          o: [{ delete: 8 }, { insert: "Bring passport" }],
+        },
+      ],
+    ]);
+    const expected = fresh(overlappingTextTrip);
+    Object.assign(expected.itinerary.sections[0]!.blocks[1]!, {
+      items: [{ id: 21, checked: true, text: { ops: [{ insert: "Bring passport\n" }] } }],
+    });
+    expect(getSnapshot()).toEqual(expected);
+  });
+
+  it("rejects an unknown section even when the day has a match", async () => {
+    const { ctx, submittedOps, getSnapshot } = makeFakeContext(overlappingTextTrip);
+    const result = await editNote(ctx, { ...args, section: "Unknown", day: "day 1" });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toBe("Section 'Unknown' not found");
+    expect(submittedOps).toEqual([]);
+    expect(getSnapshot()).toEqual(overlappingTextTrip);
+  });
+
+  it("rejects an ambiguous section name", async () => {
+    const trip = fresh(overlappingTextTrip);
+    trip.itinerary.sections[0]!.heading = "Notes";
+    const { ctx, submittedOps, getSnapshot } = makeFakeContext(trip);
+    const result = await editNote(ctx, { ...args, section: "Notes" });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain('Section "Notes" matches 2 sections.');
+    expect(submittedOps).toEqual([]);
+    expect(getSnapshot()).toEqual(trip);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Place-ref normalization (Feature 3) — tested via resolvePlaceRef
 // ---------------------------------------------------------------------------
@@ -417,5 +597,26 @@ describe("place-ref punctuation normalization", () => {
     };
     const result = resolvePlaceRef(trip, "Roppongi Hills - Tokyo City View");
     expect(result.kind).toBe("unique");
+  });
+});
+
+describe("editNote checklist item previews", () => {
+  it("names the parent checklist for identical items and hints at the checklist filter", async () => {
+    const { ctx, submittedOps } = makeFakeContext(overlappingTextTrip);
+    const result = await editNote(ctx, {
+      trip_key: overlappingTextTrip.key,
+      old_text: "Bring ID",
+      new_text: "Bring passport",
+      target: "checklist_item",
+    });
+    expect(result.isError).toBe(true);
+    const text = result.content[0]!.text;
+    expect(text).toContain(
+      'Checklist item: "Bring ID" (in "Packing list" checklist, section "Trip Preparations")',
+    );
+    expect(text).toContain(
+      'Checklist item: "Bring ID" (in "Day bag: Bring ID" checklist, section "Trip Preparations")',
+    );
+    expect(submittedOps).toEqual([]);
   });
 });

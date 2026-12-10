@@ -118,7 +118,7 @@ and a ryokan in Shinjuku."
 | `wanderlog_create_trip`               | Create a new trip with destination + date range                                                                 |
 | `wanderlog_add_place`                 | Add a place to a specific day or general list, appended or placed before/after a block or at a position         |
 | `wanderlog_add_note`                  | Add a note (transit tips, booking info, local advice), appended or placed before/after a block or at a position |
-| `wanderlog_edit_note`                 | Find-and-replace text in notes, place annotations, and checklists                                               |
+| `wanderlog_edit_note`                 | Find-and-replace in notes, place annotations, and checklists. Filter by day, section, checklist, or target.     |
 | `wanderlog_remove_note`               | Remove a standalone note block by natural-language reference                                                    |
 | `wanderlog_add_hotel`                 | Add a hotel booking with check-in/check-out dates                                                               |
 | `wanderlog_add_transit`               | Add a ferry, bus, or train leg (carrier, from/to, dates/times) to the shared Transit section                    |
@@ -128,6 +128,7 @@ and a ryokan in Shinjuku."
 | `wanderlog_get_block_json`            | Show every stored field of one block, with internal IDs removed                                                 |
 | `wanderlog_add_checklist`             | Add a pre-trip or per-day checklist                                                                             |
 | `wanderlog_set_checklist_item`        | Tick or untick a checklist item by its text                                                                     |
+| `wanderlog_add_checklist_item`        | Append unchecked items to an existing checklist                                                                 |
 | `wanderlog_add_expense`               | Log a budget expense (amount, category, currency), optionally linked to a place                                 |
 | `wanderlog_list_expenses`             | List budget expenses, optionally filtered by description / date / amount / currency                             |
 | `wanderlog_remove_expense`            | Remove a budget expense by description (with optional date / amount / currency filters)                         |

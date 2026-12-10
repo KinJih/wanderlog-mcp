@@ -77,7 +77,10 @@ function flat(text: string): string {
   return oneLine.length > 60 ? `${oneLine.slice(0, 57)}…` : oneLine;
 }
 
-function resolveSectionIndices(trip: TripPlan, args: Pick<Args, "day" | "section">): number[] {
+export function resolveSectionIndices(
+  trip: TripPlan,
+  args: Pick<Args, "day" | "section">,
+): number[] {
   const sections = trip.itinerary.sections;
   if (args.section) {
     const resolved = resolveSectionRef(trip, args.section);
