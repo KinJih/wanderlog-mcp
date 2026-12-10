@@ -231,6 +231,32 @@ describe("overnight place schedules", () => {
     expect(fake.block(0, 0)).toMatchObject({ startTime: "22:00", endTime: "01:30" });
   });
 
+  it("compares a new end time to the clock in a stored ISO start", async () => {
+    const startTime = "2026-06-01T09:00:00Z";
+    const trip = fixture();
+    Object.assign(trip.itinerary.sections[2]!.blocks[2]!, { startTime });
+    const fake = makeFakeContext(trip);
+    const edit = { trip_key: "trip", place: "North Park" };
+    expect(
+      text(await annotatePlace(fake.ctx, { ...edit, end_time: "2026-06-01T10:00:00Z" })),
+    ).toContain("Invalid end_time");
+    expect(fake.submittedOps).toHaveLength(0);
+    expect((await annotatePlace(fake.ctx, { ...edit, end_time: "10:00" })).isError).toBeUndefined();
+    expect(fake.block(2, 2)).toMatchObject({ startTime, endTime: "10:00" });
+  });
+
+  it("requires overnight confirmation with a stored ISO end and preserves its offset", async () => {
+    const endTime = "2026-06-02T01:30:00+08:00";
+    const trip = fixture();
+    Object.assign(trip.itinerary.sections[2]!.blocks[2]!, { endTime });
+    const fake = makeFakeContext(trip);
+    const edit = { trip_key: "trip", place: "North Park", start_time: "22:00" };
+    expect(text(await annotatePlace(fake.ctx, edit))).toContain("overnight: true");
+    expect(fake.submittedOps).toHaveLength(0);
+    expect((await annotatePlace(fake.ctx, { ...edit, overnight: true })).isError).toBeUndefined();
+    expect(fake.block(2, 2)).toMatchObject({ startTime: "22:00", endTime });
+  });
+
   it("checks the stored start time before changing a note and end time", async () => {
     const trip = fixture();
     Object.assign(trip.itinerary.sections[2]!.blocks[2]!, { startTime: "22:00" });

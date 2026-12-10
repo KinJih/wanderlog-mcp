@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
+import { formatTime } from "../formatters/time.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
 import { deltaPlainText, markdownToDelta, NOTE_MARKDOWN_HINT } from "../rich-text.js";
@@ -152,8 +153,8 @@ export async function annotatePlace(
       if (args.start_time || args.end_time) {
         const existing = target as { startTime?: string | null; endTime?: string | null };
         validateTimeInputs(
-          args.start_time ?? existing.startTime ?? undefined,
-          args.end_time ?? existing.endTime ?? undefined,
+          args.start_time ?? (existing.startTime ? formatTime(existing.startTime) : undefined),
+          args.end_time ?? (existing.endTime ? formatTime(existing.endTime) : undefined),
           args.overnight,
         );
         for (const [field, value] of [
