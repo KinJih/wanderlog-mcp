@@ -9,6 +9,7 @@ const ops: Json0Op[] = [{ p: ["days"], od: 3, oi: 5 }];
 
 function makeFakeContext(failures: Array<Error | null>): {
   ctx: AppContext;
+  client: { version: number };
   submitCalls: () => number;
   invalidateCount: () => number;
   applyLocalOpCount: () => number;
@@ -47,6 +48,7 @@ function makeFakeContext(failures: Array<Error | null>): {
 
   return {
     ctx,
+    client: fakeClient,
     submitCalls: () => callIndex,
     invalidateCount: () => invalidateCount,
     applyLocalOpCount: () => applyLocalOpCount,
@@ -71,6 +73,20 @@ describe("submitOp rate-limit retry", () => {
     await promise;
     expect(fake.submitCalls()).toBe(2);
     expect(fake.applyLocalOpCount()).toBe(1);
+    expect(fake.invalidateCount()).toBe(0);
+  });
+
+  it("refuses to replay a rejected write after a remote edit during backoff", async () => {
+    const fake = makeFakeContext([rateLimitError(), null]);
+    const result = submitOp(fake.ctx, "tripA", (_entry, submit) => submit(ops));
+    const assertion = expect(result).rejects.toMatchObject({ code: "stale_target" });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(fake.submitCalls()).toBe(1);
+    fake.client.version++;
+    await vi.advanceTimersByTimeAsync(1_000);
+    await assertion;
+    expect(fake.submitCalls()).toBe(1);
+    expect(fake.applyLocalOpCount()).toBe(0);
     expect(fake.invalidateCount()).toBe(0);
   });
 

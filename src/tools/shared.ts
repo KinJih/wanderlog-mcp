@@ -87,6 +87,7 @@ export async function submitOp<T>(
 const CONFIRMED_NON_APPLICATION_CODES = new Set([
   "empty_op",
   "rate_limited",
+  "stale_target",
   "ws_not_open",
   "ws_op_rejected",
 ]);
@@ -102,9 +103,10 @@ const RATE_LIMIT_RETRY_DELAYS_MS = [2_000, 4_000, 8_000];
 // version is safe. Burst mutations (e.g. an LLM building a full itinerary)
 // hit the limit routinely; waiting out the window beats surfacing an error.
 async function submitWithRateLimitRetry(
-  client: { submit(ops: Json0Op[]): Promise<void> },
+  client: { readonly version: number; submit(ops: Json0Op[]): Promise<void> },
   ops: Json0Op[],
 ): Promise<void> {
+  const version = client.version;
   let attempt = 0;
   for (;;) {
     try {
@@ -116,6 +118,12 @@ async function submitWithRateLimitRetry(
         throw err;
       }
       await new Promise((r) => setTimeout(r, RATE_LIMIT_RETRY_DELAYS_MS[attempt]));
+      if (client.version !== version) {
+        throw new WanderlogError(
+          "The trip changed while waiting to retry. Retry the request against the updated trip.",
+          "stale_target",
+        );
+      }
       attempt += 1;
     }
   }
