@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AppContext } from "../../src/context.ts";
 import { formatTrip } from "../../src/formatters/trip-summary.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
-import { addPlace } from "../../src/tools/add-place.ts";
+import { addPlace, addPlaceInputSchema } from "../../src/tools/add-place.ts";
 import { buildSectionObject, resolveListRef } from "../../src/tools/shared.ts";
 import { isPlaceBlock, type TripPlan } from "../../src/types.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
@@ -170,6 +170,23 @@ describe("resolveListRef never rejects a recognisable list", () => {
 });
 
 describe("addPlace into custom lists", () => {
+  it.each(["", "  \t "])(
+    "rejects an explicitly blank section %j before lookup or submission",
+    async (section) => {
+      const { ctx, submittedOps } = makeFakeContext(tripWithLists());
+      expect(addPlaceInputSchema.section.safeParse(section).success).toBe(false);
+      const result = await addPlace(ctx, {
+        trip_key: "T",
+        place_id: "x",
+        section,
+        create_list_if_missing: true,
+      });
+      expect(result.isError).toBe(true);
+      expect(result.content[0]!.text).toContain("section must contain a list name");
+      expect(submittedOps).toHaveLength(0);
+    },
+  );
+
   it("adds to a list matched loosely and reports its real heading", async () => {
     const { ctx, entry } = makeFakeContext(tripWithLists("Coffee Shops"));
     const result = await addPlace(ctx, { trip_key: "T", place_id: "x", section: "coffee" });

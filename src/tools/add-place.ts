@@ -51,6 +51,8 @@ export const addPlaceInputSchema = {
     ),
   section: z
     .string()
+    .trim()
+    .min(1, "section must contain a list name")
     .optional()
     .describe(
       "Custom list to add the place to, by name (e.g. 'Museums', 'Food & Drink', 'Day Trips'). PREFER this over the default 'Places to visit' whenever the trip has a list that fits the place; call wanderlog_list_sections to see the lists. Matching is forgiving: case, punctuation and '&' vs 'and' are ignored, and a unique partial name works ('coffee' → 'Coffee Shops'). An unknown name is an error that lists the available lists; nothing falls back silently. Can be combined with 'day' to add the place to both.",
@@ -160,6 +162,10 @@ export async function addPlace(
   args: Args,
 ): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
   try {
+    const sectionRef = args.section?.trim();
+    if (sectionRef === "") {
+      throw new WanderlogValidationError("section must contain a list name");
+    }
     validateTimeInputs(args.start_time, args.end_time, args.overnight);
     if (!args.place && !args.place_id) {
       throw new WanderlogValidationError("At least one of place or place_id must be provided");
@@ -167,7 +173,7 @@ export async function addPlace(
     if (countPlacements(args) > 1) {
       throw new WanderlogValidationError("Provide at most one of position, before, or after.");
     }
-    if (countPlacements(args) === 1 && args.day && args.section) {
+    if (countPlacements(args) === 1 && args.day && sectionRef) {
       throw new WanderlogValidationError(
         "position, before and after place the new place in one destination; give either day or section, not both.",
       );
@@ -226,41 +232,40 @@ export async function addPlace(
         }
         targets.push({ sectionId: found.section.id, label: `day ${daySection.date}` });
       }
-      if (args.section) {
-        const resolved = resolveListRef(trip, args.section, {
+      if (sectionRef) {
+        const resolved = resolveListRef(trip, sectionRef, {
           allowPartial: !args.create_list_if_missing,
         });
         if (resolved.kind === "ambiguous") {
           throw new WanderlogValidationError(
-            ambiguousListMessage(trip, args.section, resolved.candidates),
+            ambiguousListMessage(trip, sectionRef, resolved.candidates),
           );
         }
         if (resolved.kind === "none") {
           if (!args.create_list_if_missing) {
             throw new WanderlogValidationError(
-              `List "${args.section}" not found in trip "${trip.title}". ${describeAvailableLists(trip)} Pass create_list_if_missing: true to create it, or use wanderlog_add_section.`,
+              `List "${sectionRef}" not found in trip "${trip.title}". ${describeAvailableLists(trip)} Pass create_list_if_missing: true to create it, or use wanderlog_add_section.`,
             );
           }
-          const heading = args.section.trim();
-          const created = buildSectionObject(heading);
+          const created = buildSectionObject(sectionRef);
           targets.push({
             sectionId: created.id,
             newSection: created,
-            label: `new list "${heading}"`,
+            label: `new list "${sectionRef}"`,
           });
         } else {
           const found = resolved.match;
           if (found.section.mode === "dayPlan") {
             throw new WanderlogValidationError(
-              `"${args.section}" is a dated itinerary day. Use the "day" parameter instead.`,
+              `"${sectionRef}" is a dated itinerary day. Use the "day" parameter instead.`,
             );
           }
           if (isSystemSection(found.section)) {
             throw new WanderlogValidationError(
-              `"${args.section}" is a ${found.section.type} section, not a place list. ${describeAvailableLists(trip)}`,
+              `"${sectionRef}" is a ${found.section.type} section, not a place list. ${describeAvailableLists(trip)}`,
             );
           }
-          const heading = found.section.heading.trim() || args.section;
+          const heading = found.section.heading.trim() || sectionRef;
           targets.push({ sectionId: found.section.id, label: `list "${heading}"` });
         }
       }
