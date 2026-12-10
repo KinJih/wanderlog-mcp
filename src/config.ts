@@ -6,6 +6,7 @@ export type Config = {
   wsBaseUrl: string;
   userAgent: string;
   defaultCurrency?: string;
+  wsTimeoutMs?: number;
 };
 
 const DEFAULT_USER_AGENT =
@@ -59,5 +60,20 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     wsBaseUrl: env.WANDERLOG_WS_BASE_URL ?? "wss://wanderlog.com",
     userAgent: env.WANDERLOG_USER_AGENT ?? DEFAULT_USER_AGENT,
     defaultCurrency: env.WANDERLOG_DEFAULT_CURRENCY,
+    wsTimeoutMs: parseWsTimeout(env.WANDERLOG_WS_TIMEOUT_MS),
   };
+}
+
+const MAX_WS_TIMEOUT_MS = 600_000;
+
+export function parseWsTimeout(raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  const value = raw.trim();
+  const ms = Number(value);
+  if (!/^\d+$/.test(value) || ms < 1 || ms > MAX_WS_TIMEOUT_MS) {
+    throw new WanderlogValidationError(
+      `WANDERLOG_WS_TIMEOUT_MS must be a decimal integer from 1 to ${MAX_WS_TIMEOUT_MS} milliseconds.`,
+    );
+  }
+  return ms;
 }

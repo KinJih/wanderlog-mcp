@@ -4,15 +4,20 @@ import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
 import { NOTE_MARKDOWN_HINT } from "../rich-text.js";
-import type { PlaceData } from "../types.js";
+import type { PlaceData, Section } from "../types.js";
+import { NOTE_REF_HINT, countPlacements, positionIndex, resolveAnchor } from "./block-ref.js";
 import {
+  describeSection,
   buildNoteDelta,
   buildPlaceBlock,
-  findBlockById,
+  buildSectionObject,
+  describeAvailableLists,
   findDaySectionByDate,
   findPlacesToVisitSection,
-  findSectionByRef,
   findTripCenter,
+  ambiguousListMessage,
+  isSystemSection,
+  resolveListRef,
   requireUserId,
   submitOp,
   validateTimeInputs,
@@ -41,19 +46,33 @@ export const addPlaceInputSchema = {
     .string()
     .optional()
     .describe(
-      "Optional day to add the place to. Accepts 'day 2', 'May 4', or ISO '2026-05-04'. Omit to add the place to the trip's 'Places to visit' list (unscheduled).",
+      "Optional day to add the place to. Accepts 'day 2', 'May 4', or ISO '2026-05-04'. With no day, section, or anchor, the place goes to the trip's 'Places to visit' list.",
     ),
   section: z
     .string()
+    .trim()
+    .min(1, "section must contain a list name")
     .optional()
     .describe(
-      "Optional custom section to also add the place to, identified by its heading (e.g. 'Food & Drink', 'Must-See Spots'). Can be combined with 'day' to insert the place into both locations in a single call.",
+      "Custom list to add the place to, by name (e.g. 'Museums', 'Food & Drink', 'Day Trips'). PREFER this over the default 'Places to visit' whenever the trip has a list that fits the place; call wanderlog_list_sections to see the lists. Matching is forgiving: case, punctuation and '&' vs 'and' are ignored, and a unique partial name works ('coffee' → 'Coffee Shops'). An unknown name is an error that lists the available lists; nothing falls back silently. Can be combined with 'day' to add the place to both.",
+    ),
+  create_list_if_missing: z
+    .boolean()
+    .optional()
+    .describe(
+      "When true and 'section' matches no existing list, create a new list with exactly that heading at the end of the trip and add the place to it. Saves a separate wanderlog_add_section call. With this flag, only equivalent names count as a match ('coffee shops' = 'Coffee Shop'); a partial match like 'Coffee' vs 'Coffee Roasters' creates the new list instead.",
     ),
   note: z
     .string()
     .optional()
     .describe(
       `Optional inline note attached directly to this place. Use for practical context: transit directions, what to order, booking tips, time guidance. Appears on the place itself in Wanderlog (not as a separate note block). ${NOTE_MARKDOWN_HINT}`,
+    ),
+  overnight: z
+    .boolean()
+    .optional()
+    .describe(
+      "Set to true to allow an end_time earlier than start_time for a visit that ends after midnight.",
     ),
   start_time: z
     .string()
@@ -67,6 +86,26 @@ export const addPlaceInputSchema = {
     .regex(/^\d{2}:\d{2}$/, "must be HH:mm")
     .optional()
     .describe("Optional end time in HH:mm format (e.g. '11:30'). Only used with start_time."),
+  position: z
+    .number()
+    .int()
+    .min(1)
+    .optional()
+    .describe(
+      "Optional 1-based position in the target day or section's complete block order (places, notes, checklists and reservations all count). Omit to append at the end.",
+    ),
+  before: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      `Optional block to insert the place immediately before: a place or reservation (same references as wanderlog_remove_place, including day filters such as "Central Park on May 4") or a note. ${NOTE_REF_HINT} Without day/section, the anchor must be in a day or place list where the new place can go.`,
+    ),
+  after: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Optional block to insert the place immediately after; same references as 'before'."),
 };
 
 export const addPlaceDescription = `
@@ -82,10 +121,21 @@ required unless "place_id" is given.
 PREFERRED: Use the "note" parameter to attach practical context directly to each place — transit
 directions, what to order, booking tips, time guidance. This is better than a separate
 wanderlog_add_note call because the note lives on the place itself in the itinerary. Use the
-"start_time" and "end_time" parameters to give the place a scheduled time window.
+"start_time" and "end_time" parameters to give the place a scheduled time window. For a visit crossing midnight, set overnight: true.
 
 Use standalone wanderlog_add_note only for freestanding commentary between places (neighborhood
 context, multi-stop transit, day-level tips that aren't about a specific place).
+
+The place is appended unless one of these places it (use at most one, with a single destination):
+- position: a 1-based position in the day or section's complete block order
+- before / after: next to a place, reservation, or note ("note: <part of its text>"); the day or
+  section is then taken from that block unless "day"/"section" is also given
+
+CUSTOM LISTS: many trips organise places into lists such as "Museums", "Food & Drink" or "Day Trips". When
+the trip has a list that fits, pass it as "section" instead of letting the place land in the
+default "Places to visit" (wanderlog_list_sections shows the lists). Set
+"create_list_if_missing": true to create the list in the same call. To move a place that's
+already in the trip, use wanderlog_move_place instead.
 
 Returns a confirmation including the resolved place name and where it was added.
 `.trim();
@@ -96,9 +146,14 @@ type Args = {
   place_id?: string;
   day?: string;
   section?: string;
+  create_list_if_missing?: boolean;
   note?: string;
   start_time?: string;
   end_time?: string;
+  overnight?: boolean;
+  position?: number;
+  before?: string;
+  after?: string;
 };
 
 export async function addPlace(
@@ -106,10 +161,24 @@ export async function addPlace(
   args: Args,
 ): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
   try {
-    validateTimeInputs(args.start_time, args.end_time);
+    const sectionRef = args.section?.trim();
+    if (sectionRef === "") {
+      throw new WanderlogValidationError("section must contain a list name");
+    }
+    validateTimeInputs(args.start_time, args.end_time, args.overnight);
     if (!args.place && !args.place_id) {
       throw new WanderlogValidationError("At least one of place or place_id must be provided");
     }
+    if (countPlacements(args) > 1) {
+      throw new WanderlogValidationError("Provide at most one of position, before, or after.");
+    }
+    if (countPlacements(args) === 1 && args.day && sectionRef) {
+      throw new WanderlogValidationError(
+        "position, before and after place the new place in one destination; give either day or section, not both.",
+      );
+    }
+    const anchorRef = args.before ?? args.after;
+    const relation = args.before !== undefined ? "before" : "after";
     const userId = requireUserId(ctx);
     const entry = await ctx.tripCache.getEntry(args.trip_key);
 
@@ -150,7 +219,8 @@ export async function addPlace(
 
     const mutation = await submitOp(ctx, args.trip_key, async (lockedEntry, submit) => {
       const trip = lockedEntry.snapshot;
-      type Target = { sectionId: number; label: string };
+      const tripTitle = trip.title;
+      type Target = { section: Section; index: number; label: string; create?: boolean };
       const targets: Target[] = [];
 
       if (args.day) {
@@ -159,16 +229,58 @@ export async function addPlace(
         if (!found) {
           throw new WanderlogValidationError(`Day ${args.day} not found in trip`);
         }
-        targets.push({ sectionId: found.section.id, label: `day ${daySection.date}` });
+        targets.push({ ...found, label: `day ${daySection.date}` });
       }
-      if (args.section) {
-        const found = findSectionByRef(trip, args.section);
-        if (!found) {
+      if (sectionRef) {
+        const resolved = resolveListRef(trip, sectionRef, {
+          allowPartial: !args.create_list_if_missing,
+        });
+        if (resolved.kind === "ambiguous") {
           throw new WanderlogValidationError(
-            `Section "${args.section}" not found in trip "${trip.title}". Use wanderlog_get_trip to see available sections.`,
+            ambiguousListMessage(trip, sectionRef, resolved.candidates),
           );
         }
-        targets.push({ sectionId: found.section.id, label: `section "${args.section}"` });
+        if (resolved.kind === "none") {
+          if (!args.create_list_if_missing) {
+            throw new WanderlogValidationError(
+              `List "${sectionRef}" not found in trip "${trip.title}". ${describeAvailableLists(trip)} Pass create_list_if_missing: true to create it, or use wanderlog_add_section.`,
+            );
+          }
+          const created = buildSectionObject(sectionRef);
+          targets.push({
+            section: created,
+            index: trip.itinerary.sections.length,
+            create: true,
+            label: `new list "${sectionRef}"`,
+          });
+        } else {
+          const found = resolved.match;
+          if (found.section.mode === "dayPlan") {
+            throw new WanderlogValidationError(
+              `"${sectionRef}" is a dated itinerary day. Use the "day" parameter instead.`,
+            );
+          }
+          if (isSystemSection(found.section)) {
+            throw new WanderlogValidationError(
+              `"${sectionRef}" is a ${found.section.type} section, not a place list. ${describeAvailableLists(trip)}`,
+            );
+          }
+          const heading = found.section.heading.trim() || sectionRef;
+          targets.push({ ...found, label: `list "${heading}"` });
+        }
+      }
+      if (targets.length === 0 && anchorRef !== undefined) {
+        const { anchor } = resolveAnchor(trip, anchorRef, relation);
+        if (isSystemSection(anchor.section)) {
+          throw new WanderlogValidationError(
+            `"${anchorRef}" is in the ${anchor.section.type} reservation section. Choose an anchor in a day or place list.`,
+          );
+        }
+        targets.push({
+          section: anchor.section,
+          index: anchor.sectionIndex,
+          label: describeSection(anchor.section),
+        });
       }
       if (targets.length === 0) {
         const places = findPlacesToVisitSection(trip);
@@ -179,71 +291,39 @@ export async function addPlace(
             "This is unexpected — Wanderlog usually creates one automatically. Try adding to a specific day instead.",
           );
         }
-        targets.push({ sectionId: places.section.id, label: "places to visit" });
+        targets.push({ ...places, label: "places to visit" });
       }
 
+      const ops: Json0Op[] = [];
       for (const target of targets) {
-        const sectionIndex = lockedEntry.snapshot.itinerary.sections.findIndex(
-          (section) => section.id === target.sectionId,
-        );
-        if (sectionIndex < 0) {
-          throw new WanderlogError("Target section moved or was removed", "stale_target");
+        const count = target.section.blocks.length;
+        let index = count;
+        if (args.position !== undefined) {
+          index = positionIndex(args.position, count, target.label);
+        } else if (anchorRef !== undefined) {
+          index = resolveAnchor(trip, anchorRef, relation, {
+            sectionId: target.section.id,
+            label: target.label,
+          }).index;
         }
-        const section = lockedEntry.snapshot.itinerary.sections[sectionIndex]!;
-        const block = buildPlaceBlock(detail, userId);
-        const blockPath = ["itinerary", "sections", sectionIndex, "blocks", section.blocks.length];
-        const insertOps: Json0Op[] = [{ p: blockPath, li: block }];
-        if (imageKeys.length > 0) {
-          insertOps.push({ p: [...blockPath, "imageKeys"], oi: imageKeys });
-        }
-        await submit(insertOps);
-
-        if (args.note) {
-          const inserted = findBlockById(lockedEntry.snapshot, block.id);
-          if (!inserted || inserted.block.type !== "place") {
-            throw new WanderlogError("Inserted place could not be found", "stale_target");
-          }
-          await submit([
-            {
-              p: [
-                "itinerary",
-                "sections",
-                inserted.sectionIndex,
-                "blocks",
-                inserted.blockIndex,
-                "text",
-              ],
-              t: "rich-text",
-              o: buildNoteDelta(args.note).ops,
-            },
-          ]);
-        }
-
-        if (args.start_time || args.end_time) {
-          const inserted = findBlockById(lockedEntry.snapshot, block.id);
-          if (!inserted || inserted.block.type !== "place") {
-            throw new WanderlogError("Inserted place could not be found", "stale_target");
-          }
-          const currentPath = [
-            "itinerary",
-            "sections",
-            inserted.sectionIndex,
-            "blocks",
-            inserted.blockIndex,
-          ];
-          const timeOps: Json0Op[] = [];
-          if (args.start_time) {
-            timeOps.push({ p: [...currentPath, "startTime"], oi: args.start_time });
-          }
-          if (args.end_time) {
-            timeOps.push({ p: [...currentPath, "endTime"], oi: args.end_time });
-          }
-          await submit(timeOps);
+        if (index < count) target.label += ` at position ${index + 1}`;
+        const block = buildPlaceBlock(detail, userId, {
+          startTime: args.start_time,
+          endTime: args.end_time,
+        });
+        if (args.note) block.text = buildNoteDelta(args.note);
+        if (imageKeys.length) block.imageKeys = imageKeys;
+        const sectionPath = ["itinerary", "sections", target.index];
+        if (target.create) {
+          ops.push({ p: sectionPath, li: { ...target.section, blocks: [block] } });
+        } else {
+          ops.push({ p: [...sectionPath, "blocks", index], li: block });
         }
       }
+      await submit(ops);
       return {
         labelList: targets.map((target) => target.label).join(" and "),
-        tripTitle: trip.title,
+        tripTitle,
       };
     });
 

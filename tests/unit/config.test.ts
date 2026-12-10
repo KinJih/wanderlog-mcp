@@ -62,4 +62,22 @@ describe("loadConfig", () => {
 
     expect(config.baseUrl).toBe("https://staging.wanderlog.com");
   });
+
+  it("reads an optional WebSocket timeout in milliseconds", () => {
+    const base = { WANDERLOG_COOKIE: "s%3Atest.sig" };
+    expect(loadConfig(base as NodeJS.ProcessEnv).wsTimeoutMs).toBeUndefined();
+    expect(
+      loadConfig({ ...base, WANDERLOG_WS_TIMEOUT_MS: "600000" } as NodeJS.ProcessEnv).wsTimeoutMs,
+    ).toBe(600_000);
+    expect(loadConfig({ ...base, WANDERLOG_WS_TIMEOUT_MS: " 1 " }).wsTimeoutMs).toBe(1);
+  });
+
+  it.each(["", " ", "0", "-3", "1.2", "1e3", "0x30", "5 min", "600001", "2147483648"])(
+    "rejects invalid WebSocket timeout %j",
+    (raw) => {
+      expect(() =>
+        loadConfig({ WANDERLOG_COOKIE: "s%3Atest.sig", WANDERLOG_WS_TIMEOUT_MS: raw }),
+      ).toThrow(/WANDERLOG_WS_TIMEOUT_MS.*1 to 600000/);
+    },
+  );
 });

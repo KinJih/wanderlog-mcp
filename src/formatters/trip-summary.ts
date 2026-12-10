@@ -1,3 +1,4 @@
+import { formatTime } from "./time.js";
 import { tripForwardingEmail } from "../forwarding-email.js";
 import { deltaToMarkdown } from "../rich-text.js";
 import type {
@@ -69,10 +70,16 @@ function renderSection(section: Section, format: ResponseFormat): string | null 
     .map((b) => formatBlockLine(b, format))
     .filter(Boolean) as string[];
 
-  if (!sectionText && blockLines.length === 0) return null;
-
   const icon = sectionIcon(section);
   const heading = section.heading?.trim() || sectionDefaultHeading(section);
+
+  // Empty user-created lists must stay visible so the agent can discover and target them.
+  if (!sectionText && blockLines.length === 0) {
+    const isNamedPlaceList =
+      section.type === "normal" && section.mode === "placeList" && !!section.heading?.trim();
+    return isNamedPlaceList ? `${icon} ${heading}\n  (empty list)` : null;
+  }
+
   const parts = [`${icon} ${heading}`];
   if (sectionText) parts.push(sectionText);
   if (blockLines.length > 0) {
@@ -344,12 +351,6 @@ function formatAirport(endpoint: FlightBlock["depart"]): string {
   const iata = endpoint?.airport?.iata;
   const name = endpoint?.airport?.cityName ?? endpoint?.airport?.name ?? "?";
   return iata ? `${name} (${iata})` : name;
-}
-
-function formatTime(iso: string): string {
-  // ISO times like "2025-11-13T09:00:00Z" or "09:00" — keep it tolerant.
-  const match = /(\d{2}:\d{2})/.exec(iso);
-  return match ? match[1]! : iso;
 }
 
 function formatDayLabel(section: Section): string {

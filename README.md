@@ -1,10 +1,9 @@
 # wanderlog-mcp
 
-[![npm](https://img.shields.io/npm/v/wanderlog-mcp)](https://www.npmjs.com/package/wanderlog-mcp)
-[![npm downloads](https://img.shields.io/npm/dm/wanderlog-mcp)](https://www.npmjs.com/package/wanderlog-mcp)
+This is a community-maintained fork of [shaikhspeare/wanderlog-mcp](https://github.com/shaikhspeare/wanderlog-mcp). It is not affiliated with or endorsed by Wanderlog.
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22-brightgreen)](https://nodejs.org/)
-[![Coverage Status](https://coveralls.io/repos/github/shaikhspeare/wanderlog-mcp/badge.svg?branch=main)](https://coveralls.io/github/shaikhspeare/wanderlog-mcp?branch=main)
 
 An MCP server that lets Claude (or any MCP-compatible agent) view and build [Wanderlog](https://wanderlog.com) trip itineraries through conversation.
 
@@ -18,6 +17,14 @@ The agent calls the tools, interleaves places and notes for each day, adds hotel
 
 ## What's New (Unreleased)
 
+- `wanderlog_add_place` takes the same `position` / `before` / `after` placement as `wanderlog_add_note`, so a place can go straight into the middle of a day.
+- `wanderlog_annotate_place` has `append_note`, which adds text to the end of a place's existing note without rewriting it, keeping the original words and formatting.
+- `wanderlog_add_note` can place a note at a 1-based `position` or `before`/`after` a place, reservation or another note, instead of only appending; with `before`/`after` alone, the note goes into that block's day.
+- `wanderlog_move_block` moves notes and accepts notes as `before`/`after` targets. Notes are referenced as `"note: <part of its text>"`; repeated wording is narrowed to the day of the other block.
+- `wanderlog_add_flight` adds a flight leg to the Flights section from its code, airline name, IATA airport codes and times; `wanderlog_edit_flight` changes a flight's times in place. Legs that share a flight number are picked by route.
+- `wanderlog_get_block_json` shows the stored fields of one block (flight, hotel, place…) that `wanderlog_get_trip` does not display, with internal IDs removed.
+- For places that run past midnight (for example, 22:00–01:30), pass `overnight: true` to `wanderlog_add_place` or `wanderlog_annotate_place`. For flights, enter the actual arrival date. Use `allow_local_time_reversal: true` on flight adds or edits only when time zones make local arrival appear simultaneous with or earlier than departure.
+- WebSocket handshake, subscribe and submit each have a configurable timeout (30 seconds by default).
 - Place and custom-list ordering tools support explicit 1-based positions with safe boundary validation.
 - `wanderlog_move_place` moves an existing place between custom lists and itinerary days while preserving its complete metadata.
 - Custom-list lifecycle operations now reject duplicate or ambiguous section headings instead of silently changing the first match.
@@ -97,45 +104,49 @@ and a ryokan in Shinjuku."
 
 ## Tools
 
-| Tool                                  | What it does                                                                                      |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `wanderlog_list_trips`                | List trips in your account                                                                        |
-| `wanderlog_get_trip`                  | View a full itinerary, or filter to a single day                                                  |
-| `wanderlog_get_trip_url`              | Get a shareable wanderlog.com link                                                                |
-| `wanderlog_get_trip_forwarding_email` | Get a trip's `trip+<id>@wanderlog.com` import address                                             |
-| `wanderlog_search_places`             | Find real-world places near a trip's destination                                                  |
-| `wanderlog_search_guides`             | List user-written travel guides for a destination, with fallback suggestions when none exist      |
-| `wanderlog_get_guide`                 | Read the full content of a public Wanderlog guide (sections, places, notes)                       |
-| `wanderlog_search_hotels`             | Search Wanderlog's hotel aggregator (airbnb/expedia/google/kayak) with per-vendor deal comparison |
-| `wanderlog_create_trip`               | Create a new trip with destination + date range                                                   |
-| `wanderlog_add_place`                 | Add a place to a specific day or general list                                                     |
-| `wanderlog_add_note`                  | Add a note (transit tips, booking info, local advice)                                             |
-| `wanderlog_edit_note`                 | Find-and-replace text in notes, place annotations, and checklists                                 |
-| `wanderlog_remove_note`               | Remove a standalone note block by natural-language reference                                      |
-| `wanderlog_add_hotel`                 | Add a hotel booking with check-in/check-out dates                                                 |
-| `wanderlog_add_transit`               | Add a ferry, bus, or train leg (carrier, from/to, dates/times) to the shared Transit section      |
-| `wanderlog_add_car_rental`            | Add a rental car with pick-up/drop-off locations and times                                        |
-| `wanderlog_add_checklist`             | Add a pre-trip or per-day checklist                                                               |
-| `wanderlog_set_checklist_item`        | Tick or untick a checklist item by its text                                                       |
-| `wanderlog_add_expense`               | Log a budget expense (amount, category, currency), optionally linked to a place                   |
-| `wanderlog_list_expenses`             | List budget expenses, optionally filtered by description / date / amount / currency               |
-| `wanderlog_remove_expense`            | Remove a budget expense by description (with optional date / amount / currency filters)           |
-| `wanderlog_edit_expense`              | Change a budget expense's description, amount, currency, category, or date                        |
-| `wanderlog_annotate_place`            | Update an existing place with a note, start/end time, or both                                     |
-| `wanderlog_remove_place`              | Remove a place by natural-language reference                                                      |
-| `wanderlog_move_block`                | Move an existing place or reservation block within its current section                            |
-| `wanderlog_move_place`                | Move an existing place to another undated list or itinerary day, preserving its metadata          |
-| `wanderlog_reorder_places`            | Reorder places within one list or itinerary day using explicit 1-based positions                  |
-| `wanderlog_reorder_sections`          | Reorder custom lists using 1-based positions                                                      |
-| `wanderlog_update_trip_dates`         | Change a trip's date range                                                                        |
-| `wanderlog_rename_day`                | Rename a day's heading (e.g. `"Barcelona"` → `"Arrival — Feria de Abril"`)                        |
-| `wanderlog_add_section`               | Create a uniquely named custom list, optionally after another section                             |
-| `wanderlog_update_section`            | Rename a custom list while preventing duplicate headings                                          |
-| `wanderlog_delete_section`            | Permanently delete a custom list and all blocks inside it                                         |
-| `wanderlog_list_journal`              | List journal (travelogue) stops, optionally filtered by title or date                             |
-| `wanderlog_add_journal`               | Add a journal stop: a place + date/time + text entry                                              |
-| `wanderlog_edit_journal`              | Edit a journal stop's title, text, or date/time (or the journal summary)                          |
-| `wanderlog_remove_journal`            | Remove a journal stop by title (with an optional date filter)                                     |
+| Tool                                  | What it does                                                                                                    |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `wanderlog_list_trips`                | List trips in your account                                                                                      |
+| `wanderlog_get_trip`                  | View a full itinerary, or filter to a single day                                                                |
+| `wanderlog_list_sections`             | List a trip's lists, days and reservation sections with item counts                                             |
+| `wanderlog_get_trip_url`              | Get a shareable wanderlog.com link                                                                              |
+| `wanderlog_get_trip_forwarding_email` | Get a trip's `trip+<id>@wanderlog.com` import address                                                           |
+| `wanderlog_search_places`             | Find real-world places near a trip's destination                                                                |
+| `wanderlog_search_guides`             | List user-written travel guides for a destination, with fallback suggestions when none exist                    |
+| `wanderlog_get_guide`                 | Read the full content of a public Wanderlog guide (sections, places, notes)                                     |
+| `wanderlog_search_hotels`             | Search Wanderlog's hotel aggregator (airbnb/expedia/google/kayak) with per-vendor deal comparison               |
+| `wanderlog_create_trip`               | Create a new trip with destination + date range                                                                 |
+| `wanderlog_add_place`                 | Add a place to a specific day or general list, appended or placed before/after a block or at a position         |
+| `wanderlog_add_note`                  | Add a note (transit tips, booking info, local advice), appended or placed before/after a block or at a position |
+| `wanderlog_edit_note`                 | Find-and-replace text in notes, place annotations, and checklists                                               |
+| `wanderlog_remove_note`               | Remove a standalone note block by natural-language reference                                                    |
+| `wanderlog_add_hotel`                 | Add a hotel booking with check-in/check-out dates                                                               |
+| `wanderlog_add_transit`               | Add a ferry, bus, or train leg (carrier, from/to, dates/times) to the shared Transit section                    |
+| `wanderlog_add_car_rental`            | Add a rental car with pick-up/drop-off locations and times                                                      |
+| `wanderlog_add_flight`                | Add a flight (code, airline, airports, dates/times) to the Flights section                                      |
+| `wanderlog_edit_flight`               | Change a flight's departure/arrival date or time in place                                                       |
+| `wanderlog_get_block_json`            | Show every stored field of one block, with internal IDs removed                                                 |
+| `wanderlog_add_checklist`             | Add a pre-trip or per-day checklist                                                                             |
+| `wanderlog_set_checklist_item`        | Tick or untick a checklist item by its text                                                                     |
+| `wanderlog_add_expense`               | Log a budget expense (amount, category, currency), optionally linked to a place                                 |
+| `wanderlog_list_expenses`             | List budget expenses, optionally filtered by description / date / amount / currency                             |
+| `wanderlog_remove_expense`            | Remove a budget expense by description (with optional date / amount / currency filters)                         |
+| `wanderlog_edit_expense`              | Change a budget expense's description, amount, currency, category, or date                                      |
+| `wanderlog_annotate_place`            | Update an existing place with a note (replace or append), start/end time, or both                               |
+| `wanderlog_remove_place`              | Remove a place by natural-language reference                                                                    |
+| `wanderlog_move_block`                | Move an existing place, reservation, or note within its current section                                         |
+| `wanderlog_move_place`                | Move one or many places to another list or itinerary day in one change, preserving metadata                     |
+| `wanderlog_reorder_places`            | Reorder places within one list or itinerary day using explicit 1-based positions                                |
+| `wanderlog_reorder_sections`          | Reorder custom lists using 1-based positions                                                                    |
+| `wanderlog_update_trip_dates`         | Change a trip's date range                                                                                      |
+| `wanderlog_rename_day`                | Rename a day's heading (e.g. `"Barcelona"` → `"Arrival — Feria de Abril"`)                                      |
+| `wanderlog_add_section`               | Create a uniquely named custom list (or reuse it with `exist_ok`), optionally after another one                 |
+| `wanderlog_update_section`            | Rename a custom list while preventing duplicate headings                                                        |
+| `wanderlog_delete_section`            | Permanently delete a custom list and all blocks inside it                                                       |
+| `wanderlog_list_journal`              | List journal (travelogue) stops, optionally filtered by title or date                                           |
+| `wanderlog_add_journal`               | Add a journal stop: a place + date/time + text entry                                                            |
+| `wanderlog_edit_journal`              | Edit a journal stop's title, text, or date/time (or the journal summary)                                        |
+| `wanderlog_remove_journal`            | Remove a journal stop by title (with an optional date filter)                                                   |
 
 ### Managing custom lists
 
@@ -143,7 +154,14 @@ Custom sections are undated lists outside Wanderlog's protected default/system s
 Create one with `wanderlog_add_section`, rename it with `wanderlog_update_section`, and delete
 it with `wanderlog_delete_section`. Deleting is destructive: every block in that section is
 removed. Section headings used by these tools must be unique (matching ignores case); ambiguous
-or duplicate targets return errors without submitting a mutation.
+or duplicate targets return errors without submitting a mutation. Pass `exist_ok: true` to
+`wanderlog_add_section` to reuse a list that already exists under an equivalent name.
+
+`wanderlog_list_sections` shows every list, day and reservation section with its item count.
+`wanderlog_add_place`, `wanderlog_add_note` and `wanderlog_add_checklist` take a `section`
+argument to add straight into a list. List names are matched forgivingly ("coffee and pastries"
+finds "Coffee & Pastry", "museum" finds "Museums"), and an unknown name returns the available
+lists instead of falling back to `Places to visit`.
 
 ### Moving places between lists and days
 
@@ -152,9 +170,13 @@ start/end time, images, booking fields, and unknown metadata travel with it. Sup
 destination: `target_section` for an undated custom list (or `Places to visit`), or `target_day`
 for `day 2`, `May 4`, or an ISO date such as `2026-05-04`.
 
+Pass `place_refs` instead of `place_ref` to move many places at once. Every reference is
+resolved first and the moves are submitted as one atomic change, so either all of them move or
+none do.
+
 An optional `position` is 1-based among places at the destination; omit it to append after the
-last place. If a place name occurs more than once, qualify `place_ref` with an ordinal and/or
-day, for example `2nd Starbucks on day 3`. Ambiguous places, duplicate section headings,
+last place. If a place name occurs more than once, qualify `place_ref` with an ordinal, a day or
+a list, for example `2nd Starbucks on day 3` or `Louvre in Places to visit`. Ambiguous places, duplicate section headings,
 unknown days, and out-of-range positions return errors without submitting a mutation.
 
 ### Reordering places and custom lists
@@ -172,9 +194,20 @@ metadata. Position 1 selects the first place/list, and the current count selects
 
 ## Setup
 
-### Step 1 — Get your Wanderlog session cookie
+### Step 1 — Build the fork from GitHub
 
-Wanderlog doesn't have a public API, so wanderlog-mcp authenticates using your browser session cookie (`connect.sid`). It's valid for roughly a year and never leaves your machine.
+```bash
+git clone https://github.com/KinJih/wanderlog-mcp
+cd wanderlog-mcp
+npm ci
+npm run build
+```
+
+Your MCP client launches the server with `node dist/index.js`. In the client examples below, replace `/absolute/path/to/wanderlog-mcp/dist/index.js` with the full path to the built file on your machine.
+
+### Step 2 — Get your Wanderlog session cookie
+
+Wanderlog doesn't have a public API, so wanderlog-mcp authenticates using your browser session cookie (`connect.sid`). The local server sends it to Wanderlog to authenticate requests.
 
 **Treat it like a password** — it grants the same access you have in the Wanderlog UI.
 
@@ -198,13 +231,13 @@ Wanderlog doesn't have a public API, so wanderlog-mcp authenticates using your b
 > **Why can't I use `document.cookie` in the console?**
 > Wanderlog sets `connect.sid` with the `HttpOnly` flag, which deliberately blocks JavaScript from reading it (XSS protection). DevTools bypasses this restriction — that's why it works and the console doesn't.
 
-### Step 2 — Configure your MCP client
+### Step 3 — Configure your MCP client
 
 #### Claude Code
 
 ```bash
-claude mcp add wanderlog-mcp npx wanderlog-mcp \
-  --env WANDERLOG_COOKIE="s%3A...your value here..."
+claude mcp add --env WANDERLOG_COOKIE="s%3A...your value here..." \
+  --transport stdio wanderlog-mcp -- node "/absolute/path/to/wanderlog-mcp/dist/index.js"
 ```
 
 #### Claude Desktop
@@ -219,8 +252,8 @@ Edit `claude_desktop_config.json`:
 {
   "mcpServers": {
     "wanderlog": {
-      "command": "npx",
-      "args": ["wanderlog-mcp"],
+      "command": "node",
+      "args": ["/absolute/path/to/wanderlog-mcp/dist/index.js"],
       "env": {
         "WANDERLOG_COOKIE": "s%3A...your value here..."
       }
@@ -239,8 +272,8 @@ Settings → MCP → Add server, or edit `~/.cursor/mcp.json`:
 {
   "mcpServers": {
     "wanderlog": {
-      "command": "npx",
-      "args": ["wanderlog-mcp"],
+      "command": "node",
+      "args": ["/absolute/path/to/wanderlog-mcp/dist/index.js"],
       "env": {
         "WANDERLOG_COOKIE": "s%3A...your value here..."
       }
@@ -258,8 +291,8 @@ Add to your workspace `.vscode/mcp.json`:
   "servers": {
     "wanderlog": {
       "type": "stdio",
-      "command": "npx",
-      "args": ["wanderlog-mcp"],
+      "command": "node",
+      "args": ["/absolute/path/to/wanderlog-mcp/dist/index.js"],
       "env": {
         "WANDERLOG_COOKIE": "s%3A...your value here..."
       }
@@ -274,8 +307,8 @@ Edit `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.wanderlog]
-command = "npx"
-args = ["wanderlog-mcp"]
+command = "node"
+args = ["/absolute/path/to/wanderlog-mcp/dist/index.js"]
 
 [mcp_servers.wanderlog.env]
 WANDERLOG_COOKIE = "s%3A...your value here..."
@@ -283,17 +316,15 @@ WANDERLOG_COOKIE = "s%3A...your value here..."
 
 Run `/mcp` inside Codex to confirm the server loaded.
 
-#### Smithery (one-click install)
-
-```bash
-npx @smithery/cli install wanderlog-mcp --client claude
-```
-
-### Step 3 — Verify
+### Step 4 — Verify
 
 Ask your agent: _"What trips do I have in Wanderlog?"_
 
 It should call `wanderlog_list_trips` and return your account's trips. If it fails, see [Troubleshooting](#troubleshooting) below.
+
+## Configuration
+
+Set `WANDERLOG_WS_TIMEOUT_MS` in the server environment to change the timeout for each WebSocket handshake, subscription, and submit acknowledgement. The default is 30,000 ms. For a large trip that takes several minutes to subscribe, try `300000`. Values must be decimal integers from 1 through 600000 ms (10 minutes). An invalid value stops startup with a configuration error.
 
 ## Refreshing your cookie
 
@@ -301,14 +332,14 @@ The cookie lasts about a year but can die sooner if you log out of wanderlog.com
 
 > **Wanderlog session invalid or expired** — Capture a fresh connect.sid cookie from wanderlog.com DevTools and update WANDERLOG_COOKIE in your MCP config.
 
-Repeat Step 1 above, update your config, and restart your MCP client.
+Repeat Step 2 above, update your config, and restart your MCP client.
 
 ## Troubleshooting
 
 **Server starts but list_trips returns an auth error**
 Your cookie is expired or wrong. Re-capture it from DevTools and update your config.
 
-**`npx wanderlog-mcp` hangs or does nothing**
+**`node dist/index.js` waits without displaying a prompt**
 The server speaks stdio MCP — it's designed to be launched by an MCP host, not run directly in a terminal. Run it through Claude Code or Claude Desktop as described above.
 
 **Tools work but the agent ignores notes/checklists**
@@ -320,6 +351,14 @@ The server injects instructions into the MCP `initialize` response that tell the
 - wanderlog-mcp runs entirely on your machine — there's no relay server
 - The startup auth probe validates your cookie without printing its value
 - To revoke access: log out of wanderlog.com (invalidates all sessions), then re-capture
+
+## Known limitations
+
+The server uses Wanderlog’s private web-client API, which may change without notice.
+
+When a trip has no Flights section, adding its first flight creates one with an `airplane` marker and color `#3d8ed8`. These values are unverified because every captured trip already had a Flights section. Adding a flight to an existing section preserves its appearance.
+
+This fork defers upstream PR #93. On a cold `wanderlog_get_trip` read, it waits for the live subscription, so the first read of a large trip can take longer than five seconds. PR #93 would serve that read from REST after five seconds while the subscription continues warming the cache. The WebSocket timeout can be configured independently of that read deadline. [Upstream PR #93](https://github.com/shaikhspeare/wanderlog-mcp/pull/93)
 
 ## Contributing
 
@@ -335,14 +374,12 @@ For changes to transport or tool code, also run:
 npm run test:integration
 ```
 
-## Disclaimer
+## Credits
 
-wanderlog-mcp is an unofficial third-party tool, not affiliated with or endorsed by Wanderlog. It works by calling Wanderlog's private web-client API, which may change without notice. Use at your own risk.
+- Ali Shaikh (shaikhspeare) created the original server. [Upstream repository](https://github.com/shaikhspeare/wanderlog-mcp)
+- Zichen Zhang (u8cat) added flights, note and place positioning, `append_note`, note support in `wanderlog_move_block`, and `wanderlog_get_trip` refresh. [u8cat fork](https://github.com/u8cat/wanderlog-mcp)
+- markmace contributed custom-list matching, list creation and discovery, and batch place moves. [Upstream PR #106](https://github.com/shaikhspeare/wanderlog-mcp/pull/106)
 
 ## License
 
 MIT — see [LICENSE](LICENSE)
-
----
-
-Made by [shaikhspeare](https://github.com/shaikhspeare)

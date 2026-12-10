@@ -21,6 +21,12 @@ export const getTripInputSchema = {
     .describe(
       "Output verbosity. 'concise' (default) is a readable summary grouped by day; 'detailed' adds addresses, phone numbers, ratings, and check-in dates.",
     ),
+  refresh: z
+    .boolean()
+    .optional()
+    .describe(
+      "Reload the trip from Wanderlog instead of answering from this server's live copy. Use it to verify a batch of edits or to pick up changes made elsewhere; it reconnects, so it is slower.",
+    ),
 };
 
 export const getTripDescription = `
@@ -38,6 +44,7 @@ type Args = {
   trip_key: string;
   day?: string;
   response_format?: "concise" | "detailed";
+  refresh?: boolean;
 };
 
 export async function getTrip(
@@ -45,6 +52,9 @@ export async function getTrip(
   args: Args,
 ): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
   try {
+    // The live copy applies our own ops untransformed, so it can drift from the
+    // server when someone edits the trip at the same time.
+    if (args.refresh) ctx.tripCache.invalidate(args.trip_key);
     const trip = await ctx.tripCache.get(args.trip_key);
     const daySection = args.day ? resolveDay(trip, args.day) : undefined;
     const text = formatTrip(trip, args.response_format ?? "concise", daySection);

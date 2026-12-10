@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ws from "ws";
-import { ShareDBClient } from "../../src/transport/sharedb.ts";
+import { ShareDBClient, WS_TIMEOUT_MS } from "../../src/transport/sharedb.ts";
 
 vi.mock("ws", async () => {
   const { EventEmitter } = await import("node:events");
@@ -76,8 +76,8 @@ function completeHandshake(socket: FakeSocket): void {
   socket.receive(HS);
 }
 
-async function subscribedClient() {
-  const client = new ShareDBClient(config, "tripA");
+async function subscribedClient(wsTimeoutMs?: number) {
+  const client = new ShareDBClient({ ...config, wsTimeoutMs }, "tripA");
   const subscribed = client.subscribe();
   completeHandshake(latestSocket());
   await flush();
@@ -115,12 +115,55 @@ describe("ShareDBClient connection lifecycle", () => {
     client.close();
   });
 
+  it.each([
+    [undefined, 30_000],
+    [25, 25],
+  ] as const)(
+    "times out the handshake at the configured deadline (%s)",
+    async (wsTimeoutMs, deadline) => {
+      const client = new ShareDBClient({ ...config, wsTimeoutMs }, "tripA");
+      const result = client.connect().catch((err: unknown) => err);
+      await vi.advanceTimersByTimeAsync(deadline - 1);
+      expect(latestSocket().readyState).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(result).resolves.toMatchObject({ code: "ws_timeout" });
+      client.close();
+    },
+  );
+
+  it.each(["subscribe", "submit"] as const)(
+    "waits exactly the configured time for the %s acknowledgement",
+    async (stage) => {
+      const deadline = 45_123;
+      const client =
+        stage === "submit"
+          ? await subscribedClient(deadline)
+          : new ShareDBClient({ ...config, wsTimeoutMs: deadline }, "tripA");
+      const pending =
+        stage === "subscribe"
+          ? client.subscribe()
+          : client.submit([{ p: ["title"], oi: "Updated" }]);
+      const onResolve = vi.fn();
+      const onReject = vi.fn();
+      void pending.then(onResolve, onReject);
+      if (stage === "subscribe") completeHandshake(latestSocket());
+      await flush();
+      expect(latestSocket().sentActions().at(-1)).toBe(stage === "subscribe" ? "s" : "op");
+      await vi.advanceTimersByTimeAsync(deadline - 1);
+      expect(onResolve).not.toHaveBeenCalled();
+      expect(onReject).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(onReject).toHaveBeenCalledWith(expect.objectContaining({ code: `${stage}_timeout` }));
+      client.close();
+    },
+  );
+
   it("ignores late events from a socket that has been replaced", async () => {
     const client = new ShareDBClient(config, "tripA");
     const first = client.connect();
     const staleSocket = latestSocket();
     const firstFailed = expect(first).rejects.toMatchObject({ code: "ws_timeout" });
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(WS_TIMEOUT_MS);
     await firstFailed;
 
     const subscribed = client.subscribe();

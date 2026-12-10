@@ -1,9 +1,18 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError } from "../errors.js";
+import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { NOTE_MARKDOWN_HINT } from "../rich-text.js";
-import { buildNoteBlock, findBlockTargetSection, requireUserId, submitOp } from "./shared.js";
+import type { TripPlan } from "../types.js";
+import { NOTE_REF_HINT, countPlacements, positionIndex, resolveAnchor } from "./block-ref.js";
+import {
+  buildNoteBlock,
+  describeSection,
+  findBlockTargetSection,
+  requireUserId,
+  submitOp,
+  type TargetSection,
+} from "./shared.js";
 
 export const addNoteInputSchema = z.object({
   trip_key: z
@@ -23,8 +32,28 @@ export const addNoteInputSchema = z.object({
     .min(1)
     .optional()
     .describe(
-      "Optional undated section to add the note to, identified by its heading (e.g. 'Notes', 'Food & Drink', or 'Places to visit'). Matching is case-insensitive and takes precedence over 'day'. Omit both to add to the 'Places to visit' list.",
+      "Optional list to add the note to, by name (e.g. 'Notes', 'Food & Drink', or 'Places to visit'); call wanderlog_list_sections to see the trip's lists. Matching is forgiving (case, punctuation, '&' vs 'and', plurals) and an unknown name is an error listing the available lists. Takes precedence over 'day'. Omit both to add to the 'Places to visit' list.",
     ),
+  position: z
+    .number()
+    .int()
+    .min(1)
+    .optional()
+    .describe(
+      "Optional 1-based position in the target day or section's complete block order (places, notes, checklists and reservations all count). Omit to append at the end.",
+    ),
+  before: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      `Optional block to insert the note immediately before: a place or reservation (same references as wanderlog_remove_place, including day filters such as "Central Park on May 4") or a note. ${NOTE_REF_HINT} Without day/section, the note goes into that block's day or section.`,
+    ),
+  after: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Optional block to insert the note immediately after; same references as 'before'."),
 });
 
 export const addNoteDescription = `
@@ -33,6 +62,11 @@ the connective tissue of the itinerary. Every well-built day should have notes b
 Supply "day" for a dated itinerary day or "section" for an undated section such as "Notes"
 or "Food & Drink". When both are provided, "section" takes precedence. Omit both to add to
 the default "Places to visit" list.
+
+The note is appended unless one of these places it (use at most one):
+- position: a 1-based position in the day or section's complete block order
+- before / after: next to a place, reservation, or another note ("note: <part of its text>");
+  the day or section is then taken from that block unless "day"/"section" is also given
 
 When to add a note (do this after adding each place or group of places):
 - How to get there: "Walk 15 min along the South Bank, or take the Jubilee line one stop"
@@ -51,21 +85,25 @@ export async function addNote(
   args: Args,
 ): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
   try {
+    if (countPlacements(args) > 1) {
+      throw new WanderlogValidationError("Provide at most one of position, before, or after.");
+    }
     const userId = requireUserId(ctx);
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
-      const target = findBlockTargetSection(trip, args, "note");
+      const { target, index } = resolveInsertion(trip, args);
+      const appended = index === target.section.blocks.length;
       // One insert with the text inline: an insert-then-edit pair leaves a
       // blank note behind whenever the second submit fails.
       const block = buildNoteBlock(userId, args.text);
       const insertOps: Json0Op[] = [
-        {
-          p: ["itinerary", "sections", target.index, "blocks", target.section.blocks.length],
-          li: block,
-        },
+        { p: ["itinerary", "sections", target.index, "blocks", index], li: block },
       ];
       await submit(insertOps);
-      return { targetLabel: target.label, tripTitle: entry.snapshot.title };
+      return {
+        targetLabel: appended ? target.label : `${target.label} at position ${index + 1}`,
+        tripTitle: entry.snapshot.title,
+      };
     });
 
     const preview = args.text.length > 60 ? `${args.text.slice(0, 57)}…` : args.text;
@@ -78,4 +116,33 @@ export async function addNote(
         : `Unexpected error: ${(err as Error).message}`;
     return { content: [{ type: "text", text: msg }], isError: true };
   }
+}
+
+function resolveInsertion(trip: TripPlan, args: Args): { target: TargetSection; index: number } {
+  const anchorRef = args.before ?? args.after;
+  if (anchorRef === undefined) {
+    const target = findBlockTargetSection(trip, args, "note");
+    const count = target.section.blocks.length;
+    const index =
+      args.position !== undefined ? positionIndex(args.position, count, target.label) : count;
+    return { target, index };
+  }
+
+  const relation = args.before !== undefined ? "before" : "after";
+  const scoped =
+    args.day !== undefined || args.section !== undefined
+      ? findBlockTargetSection(trip, args, "note")
+      : undefined;
+  const { anchor, index } = resolveAnchor(
+    trip,
+    anchorRef,
+    relation,
+    scoped && { sectionId: scoped.section.id, label: scoped.label },
+  );
+  const target: TargetSection = scoped ?? {
+    index: anchor.sectionIndex,
+    section: anchor.section,
+    label: describeSection(anchor.section),
+  };
+  return { target, index };
 }

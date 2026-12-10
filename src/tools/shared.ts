@@ -3,11 +3,13 @@ import type { CacheEntry } from "../cache/trip-cache.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
-import { type DeltaOp, LINE_FORMATS, markdownToDelta } from "../rich-text.js";
+import { type DeltaOp, LINE_FORMATS, deltaPlainText, markdownToDelta } from "../rich-text.js";
 import type {
+  AirportEndpoint,
   Block,
   ChecklistItem,
   Geo,
+  PlaceBlock,
   PlaceData,
   QuillDelta,
   RentalCarEndpoint,
@@ -86,6 +88,7 @@ export async function submitOp<T>(
 const CONFIRMED_NON_APPLICATION_CODES = new Set([
   "empty_op",
   "rate_limited",
+  "stale_target",
   "ws_not_open",
   "ws_op_rejected",
 ]);
@@ -101,9 +104,10 @@ const RATE_LIMIT_RETRY_DELAYS_MS = [2_000, 4_000, 8_000];
 // version is safe. Burst mutations (e.g. an LLM building a full itinerary)
 // hit the limit routinely; waiting out the window beats surfacing an error.
 async function submitWithRateLimitRetry(
-  client: { submit(ops: Json0Op[]): Promise<void> },
+  client: { readonly version: number; submit(ops: Json0Op[]): Promise<void> },
   ops: Json0Op[],
 ): Promise<void> {
+  const version = client.version;
   let attempt = 0;
   for (;;) {
     try {
@@ -115,6 +119,12 @@ async function submitWithRateLimitRetry(
         throw err;
       }
       await new Promise((r) => setTimeout(r, RATE_LIMIT_RETRY_DELAYS_MS[attempt]));
+      if (client.version !== version) {
+        throw new WanderlogError(
+          "The trip changed while waiting to retry. Retry the request against the updated trip.",
+          "stale_target",
+        );
+      }
       attempt += 1;
     }
   }
@@ -188,6 +198,155 @@ export function resolveSectionRef(trip: TripPlan, ref: string): SectionRefResult
   if (candidates.length === 0) return { kind: "none" };
   if (candidates.length === 1) return { kind: "unique", match: candidates[0]! };
   return { kind: "ambiguous", candidates };
+}
+
+const FILLER_WORDS = new Set(["the", "my", "our", "a", "an", "and", "list", "section"]);
+
+function listWords(value: string): string[] {
+  return value
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/['’]/g, "")
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+}
+
+function singular(word: string): string {
+  if (word.length > 4 && word.endsWith("ies")) return `${word.slice(0, -3)}y`;
+  if (word.length > 4 && /(?:ss|x|z|ch|sh)es$/.test(word)) return word.slice(0, -2);
+  if (word.length > 3 && word.endsWith("s") && !word.endsWith("ss")) return word.slice(0, -1);
+  return word;
+}
+
+/**
+ * Words that identify a list: accents, case, punctuation, "&"/"and", plurals and
+ * filler like "my … list" removed. Falls back to the raw words when a heading is
+ * made only of filler (a list literally named "My List").
+ */
+function canonicalWords(value: string): string[] {
+  const words = listWords(value).map(singular);
+  const meaningful = words.filter((word) => !FILLER_WORDS.has(word));
+  return meaningful.length > 0 ? meaningful : words;
+}
+
+function listHeadingOf(trip: TripPlan, index: number): string {
+  const section = trip.itinerary.sections[index]!;
+  if (findPlacesToVisitSection(trip)?.index === index) return "Places to visit";
+  return section.heading.trim();
+}
+
+/** Undated, non-system sections that can hold places, notes, and checklists. */
+export function listUndatedLists(trip: TripPlan): Array<SectionMatch & { heading: string }> {
+  const lists: Array<SectionMatch & { heading: string }> = [];
+  trip.itinerary.sections.forEach((section, index) => {
+    if (section.mode === "dayPlan" || isSystemSection(section)) return;
+    lists.push({ index, section, heading: listHeadingOf(trip, index) || "(untitled)" });
+  });
+  return lists;
+}
+
+export function describeAvailableLists(trip: TripPlan): string {
+  const headings = listUndatedLists(trip).map((list) => `"${list.heading}"`);
+  return headings.length > 0
+    ? `Available lists: ${headings.join(", ")}.`
+    : "The trip has no lists.";
+}
+
+export type ListRefOptions = {
+  /** Allow "coffee" → "Coffee Shops". Off when the caller would otherwise create a new list. */
+  allowPartial?: boolean;
+};
+
+/**
+ * Resolves a list name the way a person would say it, trying progressively looser
+ * tiers and stopping at the first tier with any match:
+ *   1. exact heading among undated lists (plus the "places" alias for the default list)
+ *   2. canonical form among lists (case, accents, punctuation, "&", plurals,
+ *      "my … list" ignored)
+ *   3. exact heading on a dated day / system section, so callers can explain the mix-up
+ *   4. partial: every word of the ref is a whole word of the heading ("coffee" →
+ *      "Coffee Shops"); the heading with the highest share of covered words wins,
+ *      ties are ambiguous. Whole words only, so "bar" never lands in "Barcelona".
+ * Lists are preferred over same-named days, so a list called "Arrival day" is never
+ * rejected just because a day carries that heading too. Only genuinely
+ * indistinguishable candidates come back ambiguous.
+ */
+export function resolveListRef(
+  trip: TripPlan,
+  ref: string,
+  { allowPartial = true }: ListRefOptions = {},
+): SectionRefResult {
+  const lists = listUndatedLists(trip);
+  const toResult = (matches: SectionMatch[]): SectionRefResult => {
+    if (matches.length === 0) return { kind: "none" };
+    if (matches.length === 1) {
+      return { kind: "unique", match: { index: matches[0]!.index, section: matches[0]!.section } };
+    }
+    return {
+      kind: "ambiguous",
+      candidates: matches.map(({ index, section }) => ({ index, section })),
+    };
+  };
+
+  const trimmed = ref.trim().toLowerCase();
+  if (!trimmed) return { kind: "none" };
+
+  const exactLists = lists.filter((list) => list.heading.toLowerCase() === trimmed);
+  if (exactLists.length > 0) return toResult(exactLists);
+  if (trimmed === "places") {
+    const defaults = findPlacesToVisitSection(trip);
+    if (defaults) return { kind: "unique", match: defaults };
+  }
+
+  const wanted = canonicalWords(ref);
+  const scored = lists.map((list) => ({ ...list, words: canonicalWords(list.heading) }));
+
+  const wantedKey = wanted.join(" ");
+  const canonical = scored.filter((list) => list.words.join(" ") === wantedKey);
+  if (canonical.length > 0) return toResult(canonical);
+
+  const exactAny = resolveSectionRef(trip, ref);
+  if (exactAny.kind !== "none") return exactAny;
+
+  if (!allowPartial || wantedKey.length < 3) return { kind: "none" };
+
+  const partial = scored
+    .map((list) => {
+      const used = new Set<number>();
+      for (const word of wanted) {
+        const hit = list.words.findIndex((candidate, i) => !used.has(i) && candidate === word);
+        if (hit < 0) return null;
+        used.add(hit);
+      }
+      return { ...list, coverage: used.size / list.words.length };
+    })
+    .filter((list): list is NonNullable<typeof list> => list !== null);
+  if (partial.length === 0) return { kind: "none" };
+  const best = Math.max(...partial.map((list) => list.coverage));
+  return toResult(partial.filter((list) => list.coverage === best));
+}
+
+/** Display name of an undated list ("Places to visit" for the default list). */
+export function listHeading(trip: TripPlan, match: SectionMatch): string {
+  return listHeadingOf(trip, match.index) || "(untitled)";
+}
+
+export function headingsOf(trip: TripPlan, candidates: SectionMatch[]): string {
+  return candidates.map((c) => `"${listHeading(trip, c)}"`).join(", ");
+}
+
+export function ambiguousListMessage(
+  trip: TripPlan,
+  ref: string,
+  candidates: SectionMatch[],
+): string {
+  const headings = candidates.map((c) => listHeading(trip, c));
+  if (new Set(headings.map((h) => h.toLowerCase())).size === 1) {
+    return `List "${ref}" is ambiguous: ${headings.length} lists are named "${headings[0]}". Rename one in Wanderlog, then retry.`;
+  }
+  return `List "${ref}" is ambiguous: it matches ${headingsOf(trip, candidates)}. Retry with the exact heading.`;
 }
 
 const SYSTEM_SECTION_TYPES = new Set(["hotels", "flights", "transit", "rentalCars"]);
@@ -264,7 +423,7 @@ export function buildPlaceBlock(
     startTime?: string;
     endTime?: string;
   } = {},
-): Block {
+): PlaceBlock {
   const base: Record<string, unknown> = {
     id: generateBlockId(),
     type: "place",
@@ -286,7 +445,7 @@ export function buildPlaceBlock(
   }
   if (extras.startTime) base.startTime = extras.startTime;
   if (extras.endTime) base.endTime = extras.endTime;
-  return base as unknown as Block;
+  return base as unknown as PlaceBlock;
 }
 
 /**
@@ -399,12 +558,18 @@ export function findBlockTargetSection(
   blockLabel: string,
 ): TargetSection {
   if (target.section !== undefined) {
-    const found = findSectionByRef(trip, target.section);
-    if (!found) {
+    const resolved = resolveListRef(trip, target.section);
+    if (resolved.kind === "none") {
       throw new WanderlogValidationError(
-        `Section "${target.section}" not found in trip "${trip.title}". Use wanderlog_get_trip to see available sections.`,
+        `Section "${target.section}" not found in trip "${trip.title}". ${describeAvailableLists(trip)} Create it with wanderlog_add_section.`,
       );
     }
+    if (resolved.kind === "ambiguous") {
+      throw new WanderlogValidationError(
+        ambiguousListMessage(trip, target.section, resolved.candidates),
+      );
+    }
+    const found = resolved.match;
     if (found.section.mode === "dayPlan") {
       throw new WanderlogValidationError(
         `Section "${found.section.heading || target.section}" is a dated section. Use the "day" parameter to add a ${blockLabel} to an itinerary day.`,
@@ -486,10 +651,46 @@ export function buildRentalCarBlock(
   return block as unknown as Block;
 }
 
+/** Field order and empty defaults copied from a flight added in the Wanderlog web app. */
+export function buildFlightBlock(
+  userId: number,
+  args: {
+    airline: { iata: string; name: string; icao?: string };
+    number: number;
+    depart: AirportEndpoint;
+    arrive: AirportEndpoint;
+    confirmationNumber?: string;
+    travelerNames?: string[];
+    notes?: string;
+  },
+): Block {
+  const airline: Record<string, string> = { iata: args.airline.iata };
+  if (args.airline.icao) airline.icao = args.airline.icao;
+  airline.name = args.airline.name;
+  airline.localizedName = args.airline.name;
+  return {
+    id: generateBlockId(),
+    type: "flight",
+    flightInfo: { airline, number: args.number },
+    depart: { ...args.depart, type: "depart" },
+    arrive: { ...args.arrive, type: "arrive" },
+    addedBy: { type: "user", userId },
+    text: buildNoteDelta(args.notes),
+    travelerNames: args.travelerNames ?? [],
+    confirmationNumber: args.confirmationNumber ?? "",
+    attachments: [],
+  } as unknown as Block;
+}
+
+type ReservationSectionType = "flights" | "transit" | "rentalCars";
+
 const TRANSIT_SECTION_META: Record<
-  "transit" | "rentalCars",
+  ReservationSectionType,
   { heading: string; placeMarkerIcon: string; placeMarkerColor: string }
 > = {
+  // UNVERIFIED: Every captured trip already contained a Flights section.
+  // The marker icon and color for a newly created section are guesses.
+  flights: { heading: "Flights", placeMarkerIcon: "airplane", placeMarkerColor: "#3d8ed8" },
   transit: { heading: "Transit", placeMarkerIcon: "subway", placeMarkerColor: "#17b978" },
   rentalCars: { heading: "Rental cars", placeMarkerIcon: "car", placeMarkerColor: "#38a4a6" },
 };
@@ -502,7 +703,7 @@ const TRANSIT_SECTION_META: Record<
  */
 export function sectionInsertOp(
   trip: TripPlan,
-  sectionType: "transit" | "rentalCars",
+  sectionType: ReservationSectionType,
   block: Block,
 ): Json0Op {
   const sections = trip.itinerary.sections;
@@ -613,7 +814,7 @@ export function buildChecklistBlock(
 
 const TIME_REGEX = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
-export function validateTimeInputs(startTime?: string, endTime?: string): void {
+export function validateTimeInputs(startTime?: string, endTime?: string, overnight = false): void {
   if (startTime && !TIME_REGEX.test(startTime)) {
     throw new WanderlogValidationError(
       `Invalid start_time: "${startTime}". Hours must be between 00 and 23, and minutes between 00 and 59.`,
@@ -624,11 +825,14 @@ export function validateTimeInputs(startTime?: string, endTime?: string): void {
       `Invalid end_time: "${endTime}". Hours must be between 00 and 23, and minutes between 00 and 59.`,
     );
   }
-  // Format is validated above, so a lexicographic compare on zero-padded HH:mm
-  // is equivalent to a chronological compare.
-  if (startTime && endTime && startTime >= endTime) {
+  if (startTime && endTime && endTime < startTime && !overnight) {
     throw new WanderlogValidationError(
-      `end_time (${endTime}) must be after start_time (${startTime}).`,
+      `end_time (${endTime}) is earlier than start_time (${startTime}). Set overnight: true if the visit ends after midnight.`,
+    );
+  }
+  if (startTime && endTime && startTime === endTime) {
+    throw new WanderlogValidationError(
+      `end_time (${endTime}) must differ from start_time (${startTime}).`,
     );
   }
 }
@@ -699,6 +903,43 @@ export function buildNoteReplaceDelta(
   }
   if (Object.keys(format).length > 0) ops.push({ retain: 1, attributes: format });
   return ops;
+}
+
+/**
+ * Appends inline text to the end of an existing note, after a space, without
+ * touching the existing text or formatting. Text starting with punctuation
+ * (". Free.") attaches directly, so a note written without a final full stop
+ * can be continued as a new sentence. The insert goes ahead of the
+ * document's trailing newline, which keeps the last line's list format. An
+ * empty note is replaced instead, so it doesn't start with a stray space.
+ */
+export function buildNoteAppendDelta(
+  existing: QuillDelta | undefined,
+  text: string,
+): Array<Record<string, unknown>> {
+  const before = normalizeNote(deltaPlainText(existing));
+  if (before.trim() === "") return buildNoteReplaceDelta(existing, text);
+
+  const lastOp = existing?.ops?.at(-1);
+  const keepsTerminator = typeof lastOp?.insert === "string" && lastOp.insert.endsWith("\n");
+  const length = quillLength(existing);
+  const ops: DeltaOp[] = [{ retain: keepsTerminator ? length - 1 : length }];
+  const separator = appendSeparator(before, text);
+  ops.push(...markdownToDelta(`${separator}${normalizeNote(text)}`, { blocks: false }));
+  if (!keepsTerminator) ops.push({ insert: "\n" });
+  return ops;
+}
+
+/** Plain text a note has after buildNoteAppendDelta. */
+export function appendedNotePlainText(existing: QuillDelta | undefined, text: string): string {
+  const before = normalizeNote(deltaPlainText(existing));
+  const added = deltaPlainText(markdownToDelta(normalizeNote(text), { blocks: false }));
+  if (before.trim() === "") return normalizeNote(deltaPlainText(markdownToDelta(text)));
+  return `${before}${appendSeparator(before, text)}${added}`;
+}
+
+function appendSeparator(before: string, text: string): string {
+  return /\s$/.test(before) || /^[.,;:!?)]/.test(text) ? "" : " ";
 }
 
 /** Note text as a fresh Quill document, with the trailing newline Quill expects. */

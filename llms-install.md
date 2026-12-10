@@ -1,10 +1,19 @@
 # llms-install.md
 
-Wanderdog is a **local stdio MCP server** distributed as an npm package.
+This community fork runs as a local stdio MCP server.
 
 ## Install method
 
-Use `npx wanderlog-mcp` and set the `WANDERLOG_COOKIE` environment variable.
+Build the fork from GitHub with Node.js 22 or newer.
+
+```bash
+git clone https://github.com/KinJih/wanderlog-mcp
+cd wanderlog-mcp
+npm ci
+npm run build
+```
+
+Your MCP client launches the server with `node dist/index.js`. In the client examples below, replace `/absolute/path/to/wanderlog-mcp/dist/index.js` with the full path to the built file on your machine.
 
 ## Required environment variable
 
@@ -18,15 +27,15 @@ This cookie is sensitive and should be treated like a password.
 2. Open browser DevTools.
 3. Find the `connect.sid` cookie for `https://wanderlog.com`.
 4. Copy its full value.
-5. Configure the MCP client to launch `npx wanderlog-mcp` with `WANDERLOG_COOKIE` set to that value.
+5. Configure the MCP client to launch the built server with Node and pass the cookie as `WANDERLOG_COOKIE`.
 
 ## Example configuration patterns
 
 ### Claude Code
 
 ```bash
-claude mcp add wanderlog-mcp npx wanderlog-mcp \
-  --env WANDERLOG_COOKIE="s%3A...your value here..."
+claude mcp add --env WANDERLOG_COOKIE="s%3A...your value here..." \
+  --transport stdio wanderlog-mcp -- node "/absolute/path/to/wanderlog-mcp/dist/index.js"
 ```
 
 ### Claude Desktop
@@ -35,8 +44,8 @@ claude mcp add wanderlog-mcp npx wanderlog-mcp \
 {
   "mcpServers": {
     "wanderlog": {
-      "command": "npx",
-      "args": ["wanderlog-mcp"],
+      "command": "node",
+      "args": ["/absolute/path/to/wanderlog-mcp/dist/index.js"],
       "env": {
         "WANDERLOG_COOKIE": "s%3A...your value here..."
       }
@@ -51,8 +60,8 @@ claude mcp add wanderlog-mcp npx wanderlog-mcp \
 {
   "mcpServers": {
     "wanderlog": {
-      "command": "npx",
-      "args": ["wanderlog-mcp"],
+      "command": "node",
+      "args": ["/absolute/path/to/wanderlog-mcp/dist/index.js"],
       "env": {
         "WANDERLOG_COOKIE": "s%3A...your value here..."
       }
