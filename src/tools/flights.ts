@@ -191,6 +191,29 @@ export async function getBlockJson(
 
 const dateField = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "must be YYYY-MM-DD");
 const timeField = z.string().regex(TIME_REGEX, "must be HH:mm (00:00–23:59)");
+const localTimeOverride = z
+  .boolean()
+  .optional()
+  .describe(
+    "Set to true only when time zones make the local arrival date and time the same as or earlier than departure. For overnight travel, supply the actual arrival date.",
+  );
+
+function validateFlightOrder(
+  depart: Pick<AirportEndpoint, "date" | "time">,
+  arrive: Pick<AirportEndpoint, "date" | "time">,
+  allowLocalTimeReversal = false,
+): void {
+  if (allowLocalTimeReversal || !depart.date || !arrive.date) return;
+  if (
+    arrive.date < depart.date ||
+    (arrive.date === depart.date && depart.time && arrive.time && arrive.time <= depart.time)
+  ) {
+    throw new WanderlogValidationError(
+      "Arrival must follow departure. For an overnight flight, use the actual arrive_date. If time zones explain the local times, set allow_local_time_reversal: true.",
+    );
+  }
+}
+
 const airportField = z.string().regex(IATA_AIRPORT_REGEX, "must be a 3-letter IATA airport code");
 
 export const addFlightInputSchema = {
@@ -224,6 +247,7 @@ export const addFlightInputSchema = {
     .min(1)
     .optional()
     .describe("Optional search text for the arrival airport's map pin; see from_airport_search."),
+  allow_local_time_reversal: localTimeOverride,
   depart_date: dateField.describe("Departure date, YYYY-MM-DD."),
   depart_time: timeField.describe("Departure time, HH:mm (24h)."),
   arrive_date: dateField.describe("Arrival date, YYYY-MM-DD."),
@@ -236,7 +260,8 @@ export const addFlightDescription = `
 Adds a flight to the trip's "Flights" section. Each airport is given by its IATA code and is
 pinned on the map via a Google Places search for "<code> airport" (override with
 from_airport_search / to_airport_search). Times are stored exactly as given, with no time-zone
-conversion, so every flight should use the same convention (local or UTC). Add one call per
+conversion. Use the actual arrival date for overnight flights. If local arrival is the same as
+or earlier than departure due to time zones, set allow_local_time_reversal: true. Add one call per
 leg; legs that share a flight number are told apart later by route, e.g. "XY123 DEN-SEA".
 
 Returns the resolved airports so they can be checked.
@@ -251,6 +276,7 @@ type AddFlightArgs = {
   to_airport: string;
   from_airport_search?: string;
   to_airport_search?: string;
+  allow_local_time_reversal?: boolean;
   depart_date: string;
   depart_time: string;
   arrive_date: string;
@@ -313,8 +339,18 @@ export async function addFlight(ctx: AppContext, args: AddFlightArgs): Promise<T
     ] as const) {
       if (!isValidDate(value)) throw new WanderlogValidationError(`Invalid ${label}: "${value}".`);
     }
-    // No arrive-after-depart check: local times legitimately go "backwards"
-    // when a flight crosses time zones westward.
+    for (const [label, value] of [
+      ["depart_time", args.depart_time],
+      ["arrive_time", args.arrive_time],
+    ] as const) {
+      if (!TIME_REGEX.test(value))
+        throw new WanderlogValidationError(`Invalid ${label}: "${value}".`);
+    }
+    validateFlightOrder(
+      { date: args.depart_date, time: args.depart_time },
+      { date: args.arrive_date, time: args.arrive_time },
+      args.allow_local_time_reversal,
+    );
 
     const userId = requireUserId(ctx);
     const fromIata = args.from_airport.toUpperCase();
@@ -378,6 +414,7 @@ export const editFlightInputSchema = {
     .describe(
       "The flight to edit: its code (e.g. 'EX456' or 'EX 456'), plus its route when legs share a number (e.g. 'XY123 SEA-BOS'), or 'the flight' if the trip has only one.",
     ),
+  allow_local_time_reversal: localTimeOverride,
   depart_date: dateField.optional().describe("New departure date, YYYY-MM-DD."),
   depart_time: timeField.optional().describe("New departure time, HH:mm (24h)."),
   arrive_date: dateField.optional().describe("New arrival date, YYYY-MM-DD."),
@@ -387,12 +424,14 @@ export const editFlightInputSchema = {
 export const editFlightDescription = `
 Changes the departure and/or arrival date and time of an existing flight block, in place.
 Only the fields provided are changed; airline, flight number, airports and booking details
-are preserved. Times are stored exactly as given (no time-zone conversion).
+are preserved. Use the actual arrival date for overnight flights. If time zones make local arrival
+the same as or earlier than departure, set allow_local_time_reversal: true.
 `.trim();
 
 type EditFlightArgs = {
   trip_key: string;
   flight: string;
+  allow_local_time_reversal?: boolean;
   depart_date?: string;
   depart_time?: string;
   arrive_date?: string;
@@ -455,6 +494,17 @@ export async function editFlight(ctx: AppContext, args: EditFlightArgs): Promise
         current.blockIndex,
         blockId,
       ) as FlightBlock & Record<string, unknown>;
+      validateFlightOrder(
+        {
+          date: args.depart_date ?? block.depart?.date,
+          time: args.depart_time ?? block.depart?.time,
+        },
+        {
+          date: args.arrive_date ?? block.arrive?.date,
+          time: args.arrive_time ?? block.arrive?.time,
+        },
+        args.allow_local_time_reversal,
+      );
       const blockPath = [
         "itinerary",
         "sections",

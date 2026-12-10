@@ -805,7 +805,7 @@ export function buildChecklistBlock(
 
 const TIME_REGEX = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
-export function validateTimeInputs(startTime?: string, endTime?: string): void {
+export function validateTimeInputs(startTime?: string, endTime?: string, overnight = false): void {
   if (startTime && !TIME_REGEX.test(startTime)) {
     throw new WanderlogValidationError(
       `Invalid start_time: "${startTime}". Hours must be between 00 and 23, and minutes between 00 and 59.`,
@@ -816,8 +816,11 @@ export function validateTimeInputs(startTime?: string, endTime?: string): void {
       `Invalid end_time: "${endTime}". Hours must be between 00 and 23, and minutes between 00 and 59.`,
     );
   }
-  // An end_time earlier than start_time is allowed and means the block runs past
-  // midnight (e.g. 22:00–01:30), which the Wanderlog web app also accepts.
+  if (startTime && endTime && endTime < startTime && !overnight) {
+    throw new WanderlogValidationError(
+      `end_time (${endTime}) is earlier than start_time (${startTime}). Set overnight: true if the visit ends after midnight.`,
+    );
+  }
   if (startTime && endTime && startTime === endTime) {
     throw new WanderlogValidationError(
       `end_time (${endTime}) must differ from start_time (${startTime}).`,

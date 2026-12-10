@@ -301,9 +301,33 @@ describe("addFlight", () => {
     expect(added.confirmationNumber).toBe("ABC123");
   });
 
-  it("accepts an arrival that is earlier in local time than the departure", async () => {
+  it.each([
+    { arrive_date: args.depart_date, arrive_time: "00:30" },
+    { arrive_date: args.depart_date, arrive_time: args.depart_time },
+    { arrive_date: "2030-05-23", arrive_time: "23:30" },
+  ])("requires confirmation for non-increasing local timestamps: %o", async (arrival) => {
     const fake = makeFakeContext(fixture(), { predictions, places });
-    const result = await addFlight(fake.ctx, { ...args, arrive_time: "00:30" });
+    const times = { ...args, ...arrival };
+    const refused = await addFlight(fake.ctx, times);
+    expect(refused.isError).toBe(true);
+    expect(text(refused)).toContain("allow_local_time_reversal: true");
+    expect(fake.queries).toHaveLength(0);
+    expect(fake.submittedOps).toHaveLength(0);
+
+    const accepted = await addFlight(fake.ctx, { ...times, allow_local_time_reversal: true });
+    expect(accepted.isError).toBeUndefined();
+    expect(
+      (fake.currentTrip().itinerary.sections[0]!.blocks.at(-1) as FlightBlock).arrive,
+    ).toMatchObject({ date: arrival.arrive_date, time: arrival.arrive_time });
+  });
+
+  it("accepts an explicit next-day arrival without a time-zone override", async () => {
+    const fake = makeFakeContext(fixture(), { predictions, places });
+    const result = await addFlight(fake.ctx, {
+      ...args,
+      arrive_date: "2030-05-25",
+      arrive_time: "01:30",
+    });
     expect(result.isError).toBeUndefined();
   });
 
@@ -351,6 +375,21 @@ describe("editFlight", () => {
     const legs = fake.currentTrip().itinerary.sections[0]!.blocks as FlightBlock[];
     expect(legs[0]!.depart?.time).toBe("08:10");
     expect(legs[1]!.depart?.time).toBe("12:05");
+  });
+
+  it("checks a partial edit against the stored departure", async () => {
+    const fake = makeFakeContext(fixture());
+    const edit = { trip_key: "trip", flight: "XY123 SEA-BOS", arrive_time: "07:00" };
+    const refused = await editFlight(fake.ctx, edit);
+    expect(refused.isError).toBe(true);
+    expect(text(refused)).toContain("allow_local_time_reversal: true");
+    expect(fake.submittedOps).toHaveLength(0);
+    expect(
+      (await editFlight(fake.ctx, { ...edit, allow_local_time_reversal: true })).isError,
+    ).toBeUndefined();
+    expect(fake.currentTrip().itinerary.sections[0]!.blocks[1]).toMatchObject({
+      arrive: { date: "2030-05-21", time: "07:00" },
+    });
   });
 
   it("lists both legs instead of guessing when the route is missing", async () => {

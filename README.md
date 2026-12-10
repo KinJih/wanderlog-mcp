@@ -24,7 +24,7 @@ The agent calls the tools, interleaves places and notes for each day, adds hotel
 - `wanderlog_move_block` moves notes and accepts notes as `before`/`after` targets. Notes are referenced as `"note: <part of its text>"`; repeated wording is narrowed to the day of the other block.
 - `wanderlog_add_flight` adds a flight leg to the Flights section from its code, airline name, IATA airport codes and times; `wanderlog_edit_flight` changes a flight's times in place. Legs that share a flight number are picked by route.
 - `wanderlog_get_block_json` shows the stored fields of one block (flight, hotel, place…) that `wanderlog_get_trip` does not display, with internal IDs removed.
-- `start_time`/`end_time` accept ranges that run past midnight, as the Wanderlog web app does.
+- For places that run past midnight (for example, 22:00–01:30), pass `overnight: true` to `wanderlog_add_place` or `wanderlog_annotate_place`. For flights, enter the actual arrival date. Use `allow_local_time_reversal: true` on flight adds or edits only when time zones make local arrival appear simultaneous with or earlier than departure.
 - WebSocket handshake, subscribe and submit each have a configurable timeout (30 seconds by default).
 - Place and custom-list ordering tools support explicit 1-based positions with safe boundary validation.
 - `wanderlog_move_place` moves an existing place between custom lists and itinerary days while preserving its complete metadata.

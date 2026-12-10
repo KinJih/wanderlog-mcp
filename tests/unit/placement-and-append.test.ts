@@ -216,6 +216,37 @@ describe("addPlace placement", () => {
   });
 });
 
+describe("overnight place schedules", () => {
+  it("adds an overnight visit only with explicit confirmation", async () => {
+    const fake = makeFakeContext(fixture());
+    const args = {
+      trip_key: "trip",
+      place: "Night market",
+      start_time: "22:00",
+      end_time: "01:30",
+    };
+    expect(text(await addPlace(fake.ctx, args))).toContain("overnight: true");
+    expect(fake.submittedOps).toHaveLength(0);
+    expect((await addPlace(fake.ctx, { ...args, overnight: true })).isError).toBeUndefined();
+    expect(fake.block(0, 0)).toMatchObject({ startTime: "22:00", endTime: "01:30" });
+  });
+
+  it("checks the stored start time before changing a note and end time", async () => {
+    const trip = fixture();
+    Object.assign(trip.itinerary.sections[2]!.blocks[2]!, { startTime: "22:00" });
+    const fake = makeFakeContext(trip);
+    const args = { trip_key: "trip", place: "North Park", note: "Late show", end_time: "01:30" };
+    expect(text(await annotatePlace(fake.ctx, args))).toContain("overnight: true");
+    expect(fake.submittedOps).toHaveLength(0);
+    expect((await annotatePlace(fake.ctx, { ...args, overnight: true })).isError).toBeUndefined();
+    expect(fake.block(2, 2)).toMatchObject({ startTime: "22:00", endTime: "01:30" });
+    expect(
+      (await annotatePlace(fake.ctx, { trip_key: "trip", place: args.place, note: "Doors at ten" }))
+        .isError,
+    ).toBeUndefined();
+  });
+});
+
 describe("annotatePlace append_note", () => {
   it("appends after the existing text and keeps its formatting", async () => {
     const fake = makeFakeContext(fixture());

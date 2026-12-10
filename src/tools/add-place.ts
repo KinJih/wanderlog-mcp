@@ -67,6 +67,12 @@ export const addPlaceInputSchema = {
     .describe(
       `Optional inline note attached directly to this place. Use for practical context: transit directions, what to order, booking tips, time guidance. Appears on the place itself in Wanderlog (not as a separate note block). ${NOTE_MARKDOWN_HINT}`,
     ),
+  overnight: z
+    .boolean()
+    .optional()
+    .describe(
+      "Set to true to allow an end_time earlier than start_time for a visit that ends after midnight.",
+    ),
   start_time: z
     .string()
     .regex(/^\d{2}:\d{2}$/, "must be HH:mm")
@@ -114,7 +120,7 @@ required unless "place_id" is given.
 PREFERRED: Use the "note" parameter to attach practical context directly to each place — transit
 directions, what to order, booking tips, time guidance. This is better than a separate
 wanderlog_add_note call because the note lives on the place itself in the itinerary. Use the
-"start_time" and "end_time" parameters to give the place a scheduled time window.
+"start_time" and "end_time" parameters to give the place a scheduled time window. For a visit crossing midnight, set overnight: true.
 
 Use standalone wanderlog_add_note only for freestanding commentary between places (neighborhood
 context, multi-stop transit, day-level tips that aren't about a specific place).
@@ -143,6 +149,7 @@ type Args = {
   note?: string;
   start_time?: string;
   end_time?: string;
+  overnight?: boolean;
   position?: number;
   before?: string;
   after?: string;
@@ -153,7 +160,7 @@ export async function addPlace(
   args: Args,
 ): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
   try {
-    validateTimeInputs(args.start_time, args.end_time);
+    validateTimeInputs(args.start_time, args.end_time, args.overnight);
     if (!args.place && !args.place_id) {
       throw new WanderlogValidationError("At least one of place or place_id must be provided");
     }

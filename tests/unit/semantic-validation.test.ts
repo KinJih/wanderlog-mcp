@@ -22,12 +22,14 @@ describe("validateTimeInputs", () => {
     expect(() => validateTimeInputs("abc:12")).toThrow(WanderlogValidationError);
   });
 
-  it("accepts an end time past midnight", () => {
-    expect(() => validateTimeInputs("22:00", "01:30")).not.toThrow();
+  it("requires an explicit overnight visit for a reversed range", () => {
+    expect(() => validateTimeInputs("22:00", "01:30")).toThrow("overnight: true");
+    expect(() => validateTimeInputs("22:00", "01:30", true)).not.toThrow();
+    expect(() => validateTimeInputs("22:00", "24:30", true)).toThrow("Invalid end_time");
   });
 
   it("rejects an empty time range", () => {
-    expect(() => validateTimeInputs("09:00", "09:00")).toThrow(WanderlogValidationError);
+    expect(() => validateTimeInputs("09:00", "09:00", true)).toThrow(WanderlogValidationError);
   });
 
   it("does not range-check when only one bound is given", () => {
