@@ -20,8 +20,9 @@ const DEFAULT_USER_AGENT =
  *   - `connect.sid=s%3A...`               → passes through
  *   - `connect.sid=s%3A...; other=x`      → passes through
  *
- * Rejects empty strings, values with control or non-ASCII characters (the
- * error never echoes the value), and obviously malformed values.
+ * Surrounding whitespace is trimmed first. Rejects empty strings, values with
+ * control or non-ASCII characters inside (the error never echoes the value),
+ * and obviously malformed values.
  */
 export function normalizeCookie(raw: string): string {
   const trimmed = raw.trim();

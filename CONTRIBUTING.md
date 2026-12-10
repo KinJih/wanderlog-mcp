@@ -4,7 +4,7 @@ Thanks for helping with this community fork of [shaikhspeare/wanderlog-mcp](http
 
 ## Setup
 
-Node 22 or newer is required (CI runs 22, 24 and 26).
+Use a current release of Node 22, 24 or 26 (CI runs all three).
 
 ```bash
 git clone https://github.com/KinJih/wanderlog-mcp

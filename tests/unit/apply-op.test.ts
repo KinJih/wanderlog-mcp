@@ -390,6 +390,18 @@ describe("applyOp – prototype pollution", () => {
     );
   });
 
+  it("rejects non-string, non-number path segments that could coerce to __proto__", () => {
+    const doc = fresh(queenstownTrip);
+    const bad = [["__proto__"], { toString: () => "__proto__" }, null] as unknown as string[];
+    for (const segment of bad) {
+      const ops = [
+        { p: ["itinerary", segment], t: "rich-text", o: [{ insert: "x" }] },
+      ] as unknown as Json0Op[];
+      expect(() => applyOp(doc, ops)).toThrowError(WanderlogError);
+    }
+    expect(emptyObject().ops).toBeUndefined();
+  });
+
   it("leaves the input untouched when a later op in the same call is rejected", () => {
     const doc = fresh(queenstownTrip);
     expect(() =>

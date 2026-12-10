@@ -93,6 +93,11 @@ function applySingleOp(doc: JsonContainer, op: Json0Op): void {
   const { p } = op;
 
   if (p.includes("__proto__")) pathInvalid(p, "reserved key __proto__");
+  for (const segment of p) {
+    if (typeof segment !== "string" && typeof segment !== "number") {
+      pathInvalid(p, `path segments must be strings or numbers, got ${typeof segment}`);
+    }
+  }
 
   if (p.length === 0) {
     if ("r" in op) {
