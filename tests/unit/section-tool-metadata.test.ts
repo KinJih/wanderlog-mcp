@@ -63,4 +63,23 @@ describe("custom-section MCP tool metadata", () => {
       });
     }
   });
+
+  it("publishes the checklist append tool and its filters", async () => {
+    const { tools } = await client.listTools();
+    const tool = tools.find(({ name }) => name === "wanderlog_add_checklist_item");
+    expect(tool?.title).toBe("Add items to an existing checklist in a Wanderlog trip");
+    expect(tool?.inputSchema).toMatchObject({
+      required: ["trip_key", "items"],
+      properties: {
+        trip_key: { type: "string" },
+        items: { type: "array", minItems: 1, items: { type: "string", minLength: 1 } },
+        checklist: { type: "string" },
+        day: { type: "string" },
+        section: { type: "string" },
+      },
+    });
+    expect(tools.find(({ name }) => name === "wanderlog_add_checklist")?.description).toContain(
+      "wanderlog_add_checklist_item",
+    );
+  });
 });

@@ -791,17 +791,21 @@ export async function resolveEndpointPlace(
   return ctx.rest.getPlaceDetails(predictions[0]!.place_id);
 }
 
+export function buildChecklistItem(text: string): ChecklistItem {
+  return {
+    id: generateBlockId(),
+    checked: false,
+    text: buildNoteDelta(text),
+  };
+}
+
 /** Build a checklist block with pre-populated items. */
 export function buildChecklistBlock(
   items: string[],
   title: string,
   userId: number,
 ): Record<string, unknown> {
-  const checklistItems: ChecklistItem[] = items.map((text) => ({
-    id: generateBlockId(),
-    checked: false,
-    text: buildNoteDelta(text),
-  }));
+  const checklistItems = items.map(buildChecklistItem);
   return {
     id: generateBlockId(),
     type: "checklist",

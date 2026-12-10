@@ -128,6 +128,7 @@ and a ryokan in Shinjuku."
 | `wanderlog_get_block_json`            | Show every stored field of one block, with internal IDs removed                                                 |
 | `wanderlog_add_checklist`             | Add a pre-trip or per-day checklist                                                                             |
 | `wanderlog_set_checklist_item`        | Tick or untick a checklist item by its text                                                                     |
+| `wanderlog_add_checklist_item`        | Append unchecked items to an existing checklist                                                                 |
 | `wanderlog_add_expense`               | Log a budget expense (amount, category, currency), optionally linked to a place                                 |
 | `wanderlog_list_expenses`             | List budget expenses, optionally filtered by description / date / amount / currency                             |
 | `wanderlog_remove_expense`            | Remove a budget expense by description (with optional date / amount / currency filters)                         |
