@@ -94,9 +94,9 @@ describe("concurrent mutation identity", () => {
     expect(blocks[1]!.text?.ops[0]!.insert).toBe("untouched\n");
   });
 
-  it("re-finds a newly inserted place before a follow-up rich-text batch", async () => {
+  it("keeps a note on its inserted place when another block arrives after submission", async () => {
     const trip = {
-      title: "Multi-batch trip",
+      title: "Concurrent add trip",
       itinerary: {
         sections: [
           {
@@ -116,7 +116,6 @@ describe("concurrent mutation identity", () => {
       geos: [{ id: 1, name: "Test", latitude: 1, longitude: 2 }],
     };
     const submitted: Json0Op[][] = [];
-    let appliedBatches = 0;
     const client = {
       isSubscribed: true,
       version: 1,
@@ -143,14 +142,11 @@ describe("concurrent mutation identity", () => {
         applyLocalOp: (_key: string, ops: Json0Op[], version: number) => {
           entry.snapshot = applyOp(entry.snapshot, ops);
           entry.version = version;
-          appliedBatches++;
-          if (appliedBatches === 1) {
-            entry.snapshot.itinerary.sections[0]!.blocks.unshift({
-              id: 404,
-              type: "note",
-              text: { ops: [{ insert: "shift\n" }] },
-            });
-          }
+          entry.snapshot.itinerary.sections[0]!.blocks.unshift({
+            id: 404,
+            type: "note",
+            text: { ops: [{ insert: "shift\n" }] },
+          });
         },
         invalidate: () => {},
       },
@@ -163,8 +159,7 @@ describe("concurrent mutation identity", () => {
     });
 
     expect(result.isError).toBeUndefined();
-    expect(submitted).toHaveLength(2);
-    expect(submitted[1]![0]!.p).toEqual(["itinerary", "sections", 0, "blocks", 1, "text"]);
+    expect(submitted).toHaveLength(1);
     const blocks = entry.snapshot.itinerary.sections[0]!.blocks;
     expect(blocks[0]!.id).toBe(404);
     expect(blocks[0]!.text?.ops[0]!.insert).toBe("shift\n");

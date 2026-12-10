@@ -9,6 +9,7 @@ import type {
   Block,
   ChecklistItem,
   Geo,
+  PlaceBlock,
   PlaceData,
   QuillDelta,
   RentalCarEndpoint,
@@ -422,7 +423,7 @@ export function buildPlaceBlock(
     startTime?: string;
     endTime?: string;
   } = {},
-): Block {
+): PlaceBlock {
   const base: Record<string, unknown> = {
     id: generateBlockId(),
     type: "place",
@@ -444,7 +445,7 @@ export function buildPlaceBlock(
   }
   if (extras.startTime) base.startTime = extras.startTime;
   if (extras.endTime) base.endTime = extras.endTime;
-  return base as unknown as Block;
+  return base as unknown as PlaceBlock;
 }
 
 /**

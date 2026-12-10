@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AppContext } from "../../src/context.ts";
+import { WanderlogError } from "../../src/errors.ts";
 import { formatTrip } from "../../src/formatters/trip-summary.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import { addPlace, addPlaceInputSchema } from "../../src/tools/add-place.ts";
@@ -16,6 +17,14 @@ function tripWithLists(...headings: string[]): TripPlan {
 function makeFakeContext(trip: TripPlan) {
   const submittedOps: Json0Op[][] = [];
   const entry = { snapshot: structuredClone(trip), version: 1, geos: [] };
+  const client = {
+    isSubscribed: true,
+    version: 1,
+    async submit(ops: Json0Op[]) {
+      submittedOps.push(ops);
+      this.version++;
+    },
+  };
   const ctx = {
     userId: 3656632,
     rest: {
@@ -25,15 +34,7 @@ function makeFakeContext(trip: TripPlan) {
       getPlaceDetails: async (placeId: string) => ({ name: "Satan's Coffee", place_id: placeId }),
       getPlacePhotos: async () => [],
     },
-    pool: {
-      get: () => ({
-        isSubscribed: true,
-        version: 1,
-        async submit(ops: Json0Op[]) {
-          submittedOps.push(ops);
-        },
-      }),
-    },
+    pool: { get: () => client },
     tripCache: {
       getEntry: async () => entry,
       applyLocalOp: (_key: string, ops: Json0Op[], version: number) => {
@@ -43,7 +44,7 @@ function makeFakeContext(trip: TripPlan) {
       invalidate: () => {},
     },
   } as unknown as AppContext;
-  return { ctx, entry, submittedOps };
+  return { ctx, entry, client, submittedOps };
 }
 
 function placeNamesIn(trip: TripPlan, heading: string): string[] {
@@ -315,6 +316,89 @@ describe("addPlace into custom lists", () => {
       (s) => s.heading === "Arrival day" && s.mode === "placeList",
     )!;
     expect(list.blocks.filter(isPlaceBlock).map((b) => b.place.name)).toEqual(["Satan's Coffee"]);
+  });
+
+  const combinedAdd = {
+    trip_key: "T",
+    place_id: "x",
+    day: "day 1",
+    section: "Coffee Shop",
+    create_list_if_missing: true,
+    note: "**Order** the cortado",
+    start_time: "09:00",
+    end_time: "10:00",
+  };
+
+  it("submits both complete copies and the new list together", async () => {
+    const { ctx, entry, submittedOps } = makeFakeContext(tripWithLists());
+    vi.spyOn(ctx.rest, "getPlacePhotos").mockResolvedValue(["photo"]);
+    expect((await addPlace(ctx, combinedAdd)).isError).toBeUndefined();
+    expect(submittedOps).toHaveLength(1);
+    const copies = ["Arrival day", "Coffee Shop"].map((heading) =>
+      entry.snapshot.itinerary.sections
+        .find((section) => section.heading === heading)!
+        .blocks.at(-1)!,
+    );
+    for (const copy of copies) {
+      expect(copy).toMatchObject({
+        type: "place",
+        place: { place_id: "x" },
+        startTime: "09:00",
+        endTime: "10:00",
+        imageKeys: ["photo"],
+        text: {
+          ops: [{ insert: "Order", attributes: { bold: true } }, { insert: " the cortado\n" }],
+        },
+      });
+    }
+    expect(copies[0]!.id).not.toBe(copies[1]!.id);
+  });
+
+  it("leaves the whole trip intact when the combined add is rejected", async () => {
+    const trip = tripWithLists();
+    const { ctx, entry, client } = makeFakeContext(trip);
+    // Reject the write that creates the list, even if a regression splits off the day first.
+    const accept = client.submit.bind(client);
+    vi.spyOn(client, "submit").mockImplementation(async (ops) => {
+      if (ops.some((op) => op.p.length === 3 && op.p[1] === "sections")) {
+        throw new WanderlogError("List insert rejected", "ws_op_rejected");
+      }
+      await accept(ops);
+    });
+    const result = await addPlace(ctx, combinedAdd);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain("List insert rejected");
+    expect(entry.snapshot).toEqual(trip);
+    expect(client.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it("reuses a collaborator's equivalent list after a rate-limited combined add", async () => {
+    vi.useFakeTimers();
+    try {
+      const { ctx, entry, client, submittedOps } = makeFakeContext(tripWithLists());
+      vi.spyOn(client, "submit").mockRejectedValueOnce(
+        new WanderlogError("Slow down", "rate_limited"),
+      );
+      const pending = addPlace(ctx, combinedAdd);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(client.submit).toHaveBeenCalledTimes(1);
+      entry.snapshot.itinerary.sections.push(buildSectionObject("Coffee Shops"));
+      entry.version = ++client.version;
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect((await pending).isError).toBe(true);
+      expect(client.submit).toHaveBeenCalledTimes(1);
+      expect((await addPlace(ctx, combinedAdd)).isError).toBeUndefined();
+      expect(submittedOps).toHaveLength(1);
+      expect(
+        entry.snapshot.itinerary.sections.filter((s) => /coffee/i.test(s.heading)),
+      ).toHaveLength(1);
+      expect(placeNamesIn(entry.snapshot, "Coffee Shops")).toEqual(["Satan's Coffee"]);
+      expect(
+        placeNamesIn(entry.snapshot, "Arrival day").filter((name) => name === "Satan's Coffee"),
+      ).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("can add to a day and a list in one call", async () => {

@@ -12,7 +12,6 @@ import {
   buildPlaceBlock,
   buildSectionObject,
   describeAvailableLists,
-  findBlockById,
   findDaySectionByDate,
   findPlacesToVisitSection,
   findTripCenter,
@@ -221,7 +220,7 @@ export async function addPlace(
     const mutation = await submitOp(ctx, args.trip_key, async (lockedEntry, submit) => {
       const trip = lockedEntry.snapshot;
       const tripTitle = trip.title;
-      type Target = { sectionId: number; label: string; newSection?: Section };
+      type Target = { section: Section; index: number; label: string; create?: boolean };
       const targets: Target[] = [];
 
       if (args.day) {
@@ -230,7 +229,7 @@ export async function addPlace(
         if (!found) {
           throw new WanderlogValidationError(`Day ${args.day} not found in trip`);
         }
-        targets.push({ sectionId: found.section.id, label: `day ${daySection.date}` });
+        targets.push({ ...found, label: `day ${daySection.date}` });
       }
       if (sectionRef) {
         const resolved = resolveListRef(trip, sectionRef, {
@@ -249,8 +248,9 @@ export async function addPlace(
           }
           const created = buildSectionObject(sectionRef);
           targets.push({
-            sectionId: created.id,
-            newSection: created,
+            section: created,
+            index: trip.itinerary.sections.length,
+            create: true,
             label: `new list "${sectionRef}"`,
           });
         } else {
@@ -266,7 +266,7 @@ export async function addPlace(
             );
           }
           const heading = found.section.heading.trim() || sectionRef;
-          targets.push({ sectionId: found.section.id, label: `list "${heading}"` });
+          targets.push({ ...found, label: `list "${heading}"` });
         }
       }
       if (targets.length === 0 && anchorRef !== undefined) {
@@ -276,7 +276,11 @@ export async function addPlace(
             `"${anchorRef}" is in the ${anchor.section.type} reservation section. Choose an anchor in a day or place list.`,
           );
         }
-        targets.push({ sectionId: anchor.section.id, label: describeSection(anchor.section) });
+        targets.push({
+          section: anchor.section,
+          index: anchor.sectionIndex,
+          label: describeSection(anchor.section),
+        });
       }
       if (targets.length === 0) {
         const places = findPlacesToVisitSection(trip);
@@ -287,81 +291,36 @@ export async function addPlace(
             "This is unexpected — Wanderlog usually creates one automatically. Try adding to a specific day instead.",
           );
         }
-        targets.push({ sectionId: places.section.id, label: "places to visit" });
+        targets.push({ ...places, label: "places to visit" });
       }
 
+      const ops: Json0Op[] = [];
       for (const target of targets) {
-        const sections = lockedEntry.snapshot.itinerary.sections;
-        const sectionIndex = target.newSection
-          ? sections.length
-          : sections.findIndex((section) => section.id === target.sectionId);
-        const section = target.newSection ?? sections[sectionIndex];
-        if (!section) {
-          throw new WanderlogError("Target section moved or was removed", "stale_target");
-        }
-        const count = section.blocks.length;
+        const count = target.section.blocks.length;
         let index = count;
         if (args.position !== undefined) {
           index = positionIndex(args.position, count, target.label);
         } else if (anchorRef !== undefined) {
-          index = resolveAnchor(lockedEntry.snapshot, anchorRef, relation, target).index;
+          index = resolveAnchor(trip, anchorRef, relation, {
+            sectionId: target.section.id,
+            label: target.label,
+          }).index;
         }
         if (index < count) target.label += ` at position ${index + 1}`;
-        const block = buildPlaceBlock(detail, userId);
-        const blockPath = ["itinerary", "sections", sectionIndex, "blocks", index];
-        const insertOps: Json0Op[] = [];
-        if (target.newSection) {
-          insertOps.push({ p: ["itinerary", "sections", sectionIndex], li: target.newSection });
-        }
-        insertOps.push({ p: blockPath, li: block });
-        if (imageKeys.length > 0) {
-          insertOps.push({ p: [...blockPath, "imageKeys"], oi: imageKeys });
-        }
-        await submit(insertOps);
-
-        if (args.note) {
-          const inserted = findBlockById(lockedEntry.snapshot, block.id);
-          if (!inserted || inserted.block.type !== "place") {
-            throw new WanderlogError("Inserted place could not be found", "stale_target");
-          }
-          await submit([
-            {
-              p: [
-                "itinerary",
-                "sections",
-                inserted.sectionIndex,
-                "blocks",
-                inserted.blockIndex,
-                "text",
-              ],
-              t: "rich-text",
-              o: buildNoteDelta(args.note).ops,
-            },
-          ]);
-        }
-
-        if (args.start_time || args.end_time) {
-          const inserted = findBlockById(lockedEntry.snapshot, block.id);
-          if (!inserted || inserted.block.type !== "place") {
-            throw new WanderlogError("Inserted place could not be found", "stale_target");
-          }
-          const currentPath = [
-            "itinerary",
-            "sections",
-            inserted.sectionIndex,
-            "blocks",
-            inserted.blockIndex,
-          ];
-          const timeOps: Json0Op[] = [];
-          if (args.start_time) {
-            timeOps.push({ p: [...currentPath, "startTime"], oi: args.start_time });
-          }
-          if (args.end_time) {
-            timeOps.push({ p: [...currentPath, "endTime"], oi: args.end_time });
-          }
-          await submit(timeOps);
+        const block = buildPlaceBlock(detail, userId, {
+          startTime: args.start_time,
+          endTime: args.end_time,
+        });
+        if (args.note) block.text = buildNoteDelta(args.note);
+        if (imageKeys.length) block.imageKeys = imageKeys;
+        const sectionPath = ["itinerary", "sections", target.index];
+        if (target.create) {
+          ops.push({ p: sectionPath, li: { ...target.section, blocks: [block] } });
+        } else {
+          ops.push({ p: [...sectionPath, "blocks", index], li: block });
         }
       }
+      await submit(ops);
       return {
         labelList: targets.map((target) => target.label).join(" and "),
         tripTitle,
