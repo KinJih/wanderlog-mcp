@@ -103,6 +103,11 @@ import {
 } from "./tools/delete-section.js";
 import { movePlace, movePlaceDescription, movePlaceInputSchema } from "./tools/move-place.js";
 import {
+  listSections,
+  listSectionsDescription,
+  listSectionsInputSchema,
+} from "./tools/list-sections.js";
+import {
   reorderPlaces,
   reorderPlacesDescription,
   reorderPlacesInputSchema,
@@ -184,6 +189,9 @@ of places. A complete itinerary uses these building blocks:
      get there, what to order, booking tips, opening hours. ALWAYS use "start_time" and
      "end_time" to schedule each place (e.g. start_time: "09:00", end_time: "10:30").
      This is one tool call instead of two — faster and the note lives on the place itself.
+     If the trip has custom lists (e.g. "Museums", "Food & Drink"; see wanderlog_list_sections), put
+     unscheduled places in the list that fits via the "section" parameter rather than the
+     default "Places to visit".
   2. wanderlog_add_note — use ONLY for freestanding commentary between places: neighborhood
      context, multi-stop transit directions, or day-level tips not about a specific place.
      Do NOT use add_note for per-place context — use the "note" param on add_place instead.
@@ -209,10 +217,12 @@ of places. A complete itinerary uses these building blocks:
      times). wanderlog_add_car_rental — a rental car with pick-up and drop-off locations/times.
   9. wanderlog_add_flight — one flight leg per call (code, airline, IATA airports, times) to
      the Flights section; wanderlog_edit_flight changes a flight's date and time in place.
-  10. wanderlog_move_place moves an existing place between a list and day without losing
-     metadata; wanderlog_reorder_places changes its position within one container.
-     wanderlog_reorder_sections changes the relative order of custom lists. Never guess when
-     a place or section reference is ambiguous — refine the reference first.
+  10. wanderlog_list_sections shows a trip's lists, days and item counts.
+     wanderlog_move_place moves existing places between lists and days without losing
+     metadata (pass place_refs to move many at once, atomically). wanderlog_reorder_places
+     changes a place's position within one container; wanderlog_reorder_sections changes the
+     order of custom lists. Never guess when a place or section reference is ambiguous —
+     refine it with an ordinal, "on day N" or "in <list>" first.
 
 Example add_place call with all features:
   wanderlog_add_place(trip_key, place: "Sensō-ji", day: "day 1",
@@ -259,6 +269,22 @@ export function buildServer(ctx: AppContext): McpServer {
       inputSchema: getTripInputSchema,
     },
     requireAuth(ctx, async (args) => getTrip(ctx, args as Parameters<typeof getTrip>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_list_sections",
+    {
+      title: "List a trip's lists, days and sections",
+      description: listSectionsDescription,
+      inputSchema: listSectionsInputSchema,
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    requireAuth(ctx, async (args) => listSections(ctx, args as Parameters<typeof listSections>[1])),
   );
 
   server.registerTool(
