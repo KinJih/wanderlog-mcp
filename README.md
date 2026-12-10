@@ -348,6 +348,10 @@ The server injects instructions into the MCP `initialize` response that tell the
 - The startup auth probe validates your cookie without printing its value
 - To revoke access: log out of wanderlog.com (invalidates all sessions), then re-capture
 
+## Known limitations
+
+When a trip has no Flights section, adding its first flight creates one with an `airplane` marker and color `#3d8ed8`. These values are unverified because every captured trip already had a Flights section. Adding a flight to an existing section preserves its appearance.
+
 ## Contributing
 
 Pull requests are welcome. Before submitting:

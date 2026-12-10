@@ -679,8 +679,8 @@ const TRANSIT_SECTION_META: Record<
   ReservationSectionType,
   { heading: string; placeMarkerIcon: string; placeMarkerColor: string }
 > = {
-  // Unverified guess: every captured trip already had a Flights section, so the
-  // web app's marker values for a new one have never been observed.
+  // UNVERIFIED: Every captured trip already contained a Flights section.
+  // The marker icon and color for a newly created section are guesses.
   flights: { heading: "Flights", placeMarkerIcon: "airplane", placeMarkerColor: "#3d8ed8" },
   transit: { heading: "Transit", placeMarkerIcon: "subway", placeMarkerColor: "#17b978" },
   rentalCars: { heading: "Rental cars", placeMarkerIcon: "car", placeMarkerColor: "#38a4a6" },
