@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import type { Config } from "../../src/config.ts";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 const http = vi.hoisted(() => ({
   post: vi.fn(),
@@ -40,6 +40,15 @@ vi.mock("../../src/transport/sharedb.js", () => ({
 vi.mock("../../src/server.js", () => ({
   buildServer: () => ({ connect: vi.fn(), close: vi.fn() }),
 }));
+
+beforeEach(() => {
+  vi.resetModules();
+  http.post.mockClear();
+  http.listen.mockClear();
+  http.getUser.mockClear();
+  http.closeAll.mockClear();
+  http.poolConfig.mockClear();
+});
 
 it("keeps a shared context through a long request and evicts it after an idle TTL", async () => {
   vi.useFakeTimers();
@@ -89,5 +98,35 @@ it("rejects an invalid HTTP timeout at startup before listening", async () => {
     expect(http.listen).not.toHaveBeenCalled();
   } finally {
     vi.unstubAllEnvs();
+  }
+});
+
+it("rejects a cookie sent in a ?token= query parameter instead of an Authorization header", async () => {
+  vi.resetModules();
+  http.post.mockClear();
+  http.getUser.mockClear();
+  const on = vi.spyOn(process, "on");
+  try {
+    await import("../../src/http.ts");
+    const handle = http.post.mock.calls[0]![1];
+    const json = vi.fn();
+    const res = Object.assign(new EventEmitter(), {
+      status: vi.fn(() => ({ json })),
+    });
+    await handle({ headers: {}, url: "/mcp?token=s%3Atest.signature" }, res);
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        error: expect.objectContaining({
+          message: expect.stringContaining("Authorization header"),
+        }),
+      }),
+    );
+    expect(http.getUser).not.toHaveBeenCalled();
+  } finally {
+    for (const [signal, listener] of on.mock.calls) {
+      if (signal === "SIGINT" || signal === "SIGTERM") process.off(signal, listener);
+    }
+    on.mockRestore();
   }
 });
