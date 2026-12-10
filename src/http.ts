@@ -12,12 +12,12 @@ import { buildServer } from "./server.js";
 
 // --- per-user context cache keyed by cookie hash ---
 
-type CachedContext = { ctx: AppContext; lastUsed: number };
+type CachedContext = { ctx: AppContext; activeRequests: number; lastUsed: number };
 
 const wsTimeoutMs = parseWsTimeout(process.env.WANDERLOG_WS_TIMEOUT_MS);
 const CTX_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const ctxCache = new Map<string, CachedContext>();
-const ctxPending = new Map<string, Promise<AppContext>>();
+const ctxPending = new Map<string, Promise<CachedContext>>();
 
 function hashCookie(cookie: string): string {
   return createHash("sha256").update(cookie).digest("hex").slice(0, 16);
@@ -26,7 +26,7 @@ function hashCookie(cookie: string): string {
 function evictStaleContexts() {
   const now = Date.now();
   for (const [key, entry] of ctxCache) {
-    if (now - entry.lastUsed > CTX_TTL_MS) {
+    if (entry.activeRequests === 0 && now - entry.lastUsed > CTX_TTL_MS) {
       entry.ctx.pool.closeAll();
       ctxCache.delete(key);
     }
@@ -36,15 +36,12 @@ function evictStaleContexts() {
 // Run eviction every 2 minutes
 setInterval(evictStaleContexts, 2 * 60 * 1000).unref();
 
-async function getOrCreateContext(cookieRaw: string): Promise<AppContext> {
+async function getOrCreateContext(cookieRaw: string): Promise<CachedContext> {
   const cookie = normalizeCookie(cookieRaw);
   const key = hashCookie(cookie);
 
   const cached = ctxCache.get(key);
-  if (cached) {
-    cached.lastUsed = Date.now();
-    return cached.ctx;
-  }
+  if (cached) return cached;
 
   // Deduplicate concurrent requests for the same cookie
   const pending = ctxPending.get(key);
@@ -67,8 +64,9 @@ async function getOrCreateContext(cookieRaw: string): Promise<AppContext> {
     const user = await rest.getUser();
     const ctx: AppContext = { config, rest, pool, tripCache, userId: user.id, authenticated: true };
 
-    ctxCache.set(key, { ctx, lastUsed: Date.now() });
-    return ctx;
+    const entry = { ctx, activeRequests: 0, lastUsed: Date.now() };
+    ctxCache.set(key, entry);
+    return entry;
   })();
 
   ctxPending.set(key, promise);
@@ -124,9 +122,9 @@ async function main() {
       return;
     }
 
-    let ctx: AppContext;
+    let entry: CachedContext;
     try {
-      ctx = await getOrCreateContext(cookie);
+      entry = await getOrCreateContext(cookie);
     } catch (err) {
       const msg = err instanceof WanderlogError ? err.toUserMessage() : (err as Error).message;
       const status = loginFailureStatus(err);
@@ -140,12 +138,16 @@ async function main() {
       return;
     }
 
-    const server = buildServer(ctx);
-    const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-    });
-
+    entry.activeRequests++;
     try {
+      const server = buildServer(entry.ctx);
+      const transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+      });
+      res.once("close", () => {
+        transport.close();
+        server.close();
+      });
       await server.connect(transport);
       await transport.handleRequest(req, res, req.body);
     } catch (error) {
@@ -157,12 +159,10 @@ async function main() {
           id: null,
         });
       }
+    } finally {
+      entry.activeRequests--;
+      entry.lastUsed = Date.now();
     }
-
-    res.on("close", () => {
-      transport.close();
-      server.close();
-    });
   };
 
   app.post("/mcp", handleMcp);
