@@ -377,6 +377,41 @@ describe("editFlight", () => {
     expect(legs[1]!.depart?.time).toBe("12:05");
   });
 
+  it.each([{ arrive_date: "2029-05-21" }, { arrive_date: "2030-05-20", arrive_time: "06:09" }])(
+    "rejects an impossible local reversal on a partial edit: %o",
+    async (arrival) => {
+      const fake = makeFakeContext(fixture());
+      const result = await editFlight(fake.ctx, {
+        trip_key: "trip",
+        flight: "XY123 SEA-BOS",
+        allow_local_time_reversal: true,
+        ...arrival,
+      });
+      expect(result.isError).toBe(true);
+      expect(text(result)).toContain("more than 26 hours");
+      expect(fake.submittedOps).toHaveLength(0);
+    },
+  );
+
+  it.each(["08:10:00", "unknown", undefined])(
+    "still enforces the date bound with a stored departure clock of %s",
+    async (time) => {
+      const trip = fixture();
+      const leg = trip.itinerary.sections[0]!.blocks[1] as FlightBlock;
+      leg.depart!.time = time;
+      const fake = makeFakeContext(trip);
+      const result = await editFlight(fake.ctx, {
+        trip_key: "trip",
+        flight: "XY123 SEA-BOS",
+        arrive_date: "2029-05-21",
+        allow_local_time_reversal: true,
+      });
+      expect(result.isError).toBe(true);
+      expect(text(result)).toContain("more than 26 hours");
+      expect(fake.submittedOps).toHaveLength(0);
+    },
+  );
+
   it("checks a partial edit against the stored departure", async () => {
     const fake = makeFakeContext(fixture());
     const edit = { trip_key: "trip", flight: "XY123 SEA-BOS", arrive_time: "07:00" };

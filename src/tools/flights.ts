@@ -195,15 +195,31 @@ const localTimeOverride = z
   .boolean()
   .optional()
   .describe(
-    "Set to true only when time zones make the local arrival date and time the same as or earlier than departure. For overnight travel, supply the actual arrival date.",
+    "Set to true only when time zones make the local arrival date and time the same as or earlier than departure. Local arrival can precede departure by at most 26 hours. For overnight travel, supply the actual arrival date.",
   );
+
+// Treat local timestamps as wall clocks on a single scale. If a stored clock
+// is missing or unreadable, use the end of the range most favorable to the flight.
+function localTimestamp(date: string, time: string | undefined, fallback: string): number {
+  const timestamp = Date.parse(`${date}T${time ?? fallback}Z`);
+  return Number.isNaN(timestamp) ? Date.parse(`${date}T${fallback}Z`) : timestamp;
+}
 
 function validateFlightOrder(
   depart: Pick<AirportEndpoint, "date" | "time">,
   arrive: Pick<AirportEndpoint, "date" | "time">,
   allowLocalTimeReversal = false,
 ): void {
-  if (allowLocalTimeReversal || !depart.date || !arrive.date) return;
+  if (!depart.date || !arrive.date) return;
+  // UTC-12 to UTC+14 spans 26 hours.
+  const earliestDeparture = localTimestamp(depart.date, depart.time, "00:00");
+  const latestArrival = localTimestamp(arrive.date, arrive.time, "23:59");
+  if (earliestDeparture - latestArrival > 26 * 60 * 60 * 1000) {
+    throw new WanderlogValidationError(
+      "Local arrival cannot precede departure by more than 26 hours. Check the flight dates and times.",
+    );
+  }
+  if (allowLocalTimeReversal) return;
   if (
     arrive.date < depart.date ||
     (arrive.date === depart.date && depart.time && arrive.time && arrive.time <= depart.time)
