@@ -25,7 +25,7 @@ The agent calls the tools, interleaves places and notes for each day, adds hotel
 - `wanderlog_add_flight` adds a flight leg to the Flights section from its code, airline name, IATA airport codes and times; `wanderlog_edit_flight` changes a flight's times in place. Legs that share a flight number are picked by route.
 - `wanderlog_get_block_json` shows the stored fields of one block (flight, hotel, place…) that `wanderlog_get_trip` does not display, with internal IDs removed.
 - `start_time`/`end_time` accept ranges that run past midnight, as the Wanderlog web app does.
-- WebSocket handshake, subscribe and submit now wait up to 300 s instead of 10 s (set `WANDERLOG_WS_TIMEOUT_MS` to change it); Wanderlog has been seen taking over 2 min to answer a subscribe for a large trip.
+- WebSocket handshake, subscribe and submit each have a configurable timeout (30 seconds by default).
 - Place and custom-list ordering tools support explicit 1-based positions with safe boundary validation.
 - `wanderlog_move_place` moves an existing place between custom lists and itinerary days while preserving its complete metadata.
 - Custom-list lifecycle operations now reject duplicate or ambiguous section headings instead of silently changing the first match.
@@ -317,6 +317,10 @@ npx @smithery/cli install wanderlog-mcp --client claude
 Ask your agent: _"What trips do I have in Wanderlog?"_
 
 It should call `wanderlog_list_trips` and return your account's trips. If it fails, see [Troubleshooting](#troubleshooting) below.
+
+## Configuration
+
+Set `WANDERLOG_WS_TIMEOUT_MS` in the server environment to change the timeout for each WebSocket handshake, subscription, and submit acknowledgement. The default is 30,000 ms. For a large trip that takes several minutes to subscribe, try `300000`. Values must be decimal integers from 1 through 600000 ms (10 minutes). An invalid value stops startup with a configuration error.
 
 ## Refreshing your cookie
 

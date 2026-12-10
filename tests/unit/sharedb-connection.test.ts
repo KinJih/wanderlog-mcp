@@ -115,6 +115,22 @@ describe("ShareDBClient connection lifecycle", () => {
     client.close();
   });
 
+  it.each([
+    [undefined, 30_000],
+    [25, 25],
+  ] as const)(
+    "times out the handshake at the configured deadline (%s)",
+    async (wsTimeoutMs, deadline) => {
+      const client = new ShareDBClient({ ...config, wsTimeoutMs }, "tripA");
+      const result = client.connect().catch((err: unknown) => err);
+      await vi.advanceTimersByTimeAsync(deadline - 1);
+      expect(latestSocket().readyState).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(result).resolves.toMatchObject({ code: "ws_timeout" });
+      client.close();
+    },
+  );
+
   it("ignores late events from a socket that has been replaced", async () => {
     const client = new ShareDBClient(config, "tripA");
     const first = client.connect();

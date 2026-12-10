@@ -7,7 +7,7 @@ import type { TripPlan } from "../types.js";
 
 export type { Json0Op };
 
-export const WS_TIMEOUT_MS = 300_000;
+export const WS_TIMEOUT_MS = 30_000;
 
 type InitFrame = {
   a: "init";
@@ -478,7 +478,7 @@ export class ShareDBClient extends EventEmitter {
       } catch (err) {
         // Send failed (e.g. WS closed between the isSubscribed check and now).
         // Clean up the pending entry and propagate immediately rather than
-        // waiting 10s for the timeout to fire.
+        // waiting for the timeout to fire.
         this.pendingOps.delete(seq);
         clearTimeout(timer);
         reject(err);

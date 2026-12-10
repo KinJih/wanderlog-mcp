@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";
-import { normalizeCookie, type Config } from "./config.js";
+import { normalizeCookie, parseWsTimeout, type Config } from "./config.js";
 import { RestClient } from "./transport/rest.js";
 import { ShareDBPool } from "./transport/sharedb.js";
 import { TripCache } from "./cache/trip-cache.js";
@@ -14,6 +14,7 @@ import { buildServer } from "./server.js";
 
 type CachedContext = { ctx: AppContext; lastUsed: number };
 
+const wsTimeoutMs = parseWsTimeout(process.env.WANDERLOG_WS_TIMEOUT_MS);
 const CTX_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const ctxCache = new Map<string, CachedContext>();
 const ctxPending = new Map<string, Promise<AppContext>>();
@@ -52,6 +53,7 @@ async function getOrCreateContext(cookieRaw: string): Promise<AppContext> {
   const promise = (async () => {
     const config: Config = {
       cookieHeader: cookie,
+      wsTimeoutMs,
       baseUrl: process.env.WANDERLOG_BASE_URL ?? "https://wanderlog.com",
       wsBaseUrl: process.env.WANDERLOG_WS_BASE_URL ?? "wss://wanderlog.com",
       userAgent:
