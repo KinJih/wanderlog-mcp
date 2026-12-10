@@ -82,4 +82,21 @@ describe("custom-section MCP tool metadata", () => {
       "wanderlog_add_checklist_item",
     );
   });
+
+  it("publishes optional filters for editing notes", async () => {
+    const { tools } = await client.listTools();
+    const tool = tools.find(({ name }) => name === "wanderlog_edit_note");
+    expect(tool?.inputSchema).toMatchObject({
+      required: ["trip_key", "old_text", "new_text"],
+      properties: {
+        day: { type: "string" },
+        section: { type: "string" },
+        checklist: { type: "string" },
+        target: {
+          type: "string",
+          enum: ["note", "place_note", "checklist_title", "checklist_item"],
+        },
+      },
+    });
+  });
 });
