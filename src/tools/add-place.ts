@@ -47,7 +47,7 @@ export const addPlaceInputSchema = {
     .string()
     .optional()
     .describe(
-      "Optional day to add the place to. Accepts 'day 2', 'May 4', or ISO '2026-05-04'. If neither day nor section is given, the place goes to the trip's 'Places to visit' list.",
+      "Optional day to add the place to. Accepts 'day 2', 'May 4', or ISO '2026-05-04'. With no day, section, or anchor, the place goes to the trip's 'Places to visit' list.",
     ),
   section: z
     .string()
@@ -98,7 +98,7 @@ export const addPlaceInputSchema = {
     .min(1)
     .optional()
     .describe(
-      `Optional block to insert the place immediately before: a place or reservation (same references as wanderlog_remove_place, including day filters such as "Central Park on May 4") or a note. ${NOTE_REF_HINT} Without day/section, the place goes into that block's day or section.`,
+      `Optional block to insert the place immediately before: a place or reservation (same references as wanderlog_remove_place, including day filters such as "Central Park on May 4") or a note. ${NOTE_REF_HINT} Without day/section, the anchor must be in a day or place list where the new place can go.`,
     ),
   after: z
     .string()
@@ -266,6 +266,11 @@ export async function addPlace(
       }
       if (targets.length === 0 && anchorRef !== undefined) {
         const { anchor } = resolveAnchor(trip, anchorRef, relation);
+        if (isSystemSection(anchor.section)) {
+          throw new WanderlogValidationError(
+            `"${anchorRef}" is in the ${anchor.section.type} reservation section. Choose an anchor in a day or place list.`,
+          );
+        }
         targets.push({ sectionId: anchor.section.id, label: describeSection(anchor.section) });
       }
       if (targets.length === 0) {

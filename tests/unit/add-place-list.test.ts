@@ -179,6 +179,20 @@ describe("addPlace into custom lists", () => {
     expect(placeNamesIn(entry.snapshot, "Coffee Shops")).toEqual(["Satan's Coffee"]);
   });
 
+  it("keeps inferred place destinations out of reservation sections", async () => {
+    const trip = tripWithLists();
+    trip.itinerary.sections.push({
+      ...buildSectionObject("Flights"),
+      type: "flights",
+      blocks: [{ id: 42, type: "flight" }],
+    });
+    const { ctx, submittedOps } = makeFakeContext(trip);
+    const result = await addPlace(ctx, { trip_key: "T", place_id: "x", after: "the flight" });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain("Choose an anchor in a day or place list");
+    expect(submittedOps).toHaveLength(0);
+  });
+
   it("lists available lists when the target is missing", async () => {
     const { ctx, submittedOps } = makeFakeContext(tripWithLists("Food & Drink"));
     const result = await addPlace(ctx, { trip_key: "T", place_id: "x", section: "Bars" });
