@@ -14,7 +14,7 @@ First release of the community fork, [KinJih/wanderlog-mcp](https://github.com/K
 
 - The HTTP transport no longer accepts the Wanderlog cookie in the `?token=` query parameter, which could expose it in access logs, proxies and browser history. Send it in the `Authorization: Bearer` header. Ported from [ajivatthamaka/wanderlog-mcp commit d6fee62](https://github.com/ajivatthamaka/wanderlog-mcp/commit/d6fee62) (MIT, same copyright holder).
 - After trimming surrounding whitespace, cookie validation rejects control and non-ASCII characters in `WANDERLOG_COOKIE` and in HTTP bearer tokens, and the error never echoes the value. Ported from [thedebuggedlife/wanderlog-mcp commit fff17b4](https://github.com/thedebuggedlife/wanderlog-mcp/commit/fff17b4) (MIT, same copyright holder), credit to Antonio Vargas.
-- Op paths that contain `__proto__` are rejected with `ot_path_invalid` before any traversal, which closes a prototype-pollution path in ShareDB op handling. Ported from [thedebuggedlife/wanderlog-mcp commit 03deb0d](https://github.com/thedebuggedlife/wanderlog-mcp/commit/03deb0d) (MIT, same copyright holder), credit to Antonio Vargas.
+- Op paths that contain `__proto__`, or any segment that is not a string or number, are rejected with `ot_path_invalid` before any traversal, which closes a prototype-pollution path in ShareDB op handling. Ported from [thedebuggedlife/wanderlog-mcp commit 03deb0d](https://github.com/thedebuggedlife/wanderlog-mcp/commit/03deb0d) (MIT, same copyright holder), credit to Antonio Vargas.
 
 ### Added
 
