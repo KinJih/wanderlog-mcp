@@ -20,7 +20,8 @@ const DEFAULT_USER_AGENT =
  *   - `connect.sid=s%3A...`               → passes through
  *   - `connect.sid=s%3A...; other=x`      → passes through
  *
- * Rejects empty strings and obviously malformed values.
+ * Rejects empty strings, values with control or non-ASCII characters (the
+ * error never echoes the value), and obviously malformed values.
  */
 export function normalizeCookie(raw: string): string {
   const trimmed = raw.trim();
@@ -28,6 +29,13 @@ export function normalizeCookie(raw: string): string {
     throw new WanderlogValidationError(
       "WANDERLOG_COOKIE is empty",
       "Set WANDERLOG_COOKIE to the connect.sid cookie value from wanderlog.com.",
+    );
+  }
+
+  if (/[^\x20-\x7e]/.test(trimmed)) {
+    throw new WanderlogValidationError(
+      "WANDERLOG_COOKIE contains control or non-ASCII characters",
+      "Paste the connect.sid value on a single line, exactly as shown in DevTools.",
     );
   }
 
