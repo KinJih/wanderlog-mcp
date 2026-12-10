@@ -3,8 +3,9 @@ import type { CacheEntry } from "../cache/trip-cache.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
-import { type DeltaOp, LINE_FORMATS, markdownToDelta } from "../rich-text.js";
+import { type DeltaOp, LINE_FORMATS, deltaPlainText, markdownToDelta } from "../rich-text.js";
 import type {
+  AirportEndpoint,
   Block,
   ChecklistItem,
   Geo,
@@ -486,10 +487,46 @@ export function buildRentalCarBlock(
   return block as unknown as Block;
 }
 
+/** Field order and empty defaults copied from a flight added in the Wanderlog web app. */
+export function buildFlightBlock(
+  userId: number,
+  args: {
+    airline: { iata: string; name: string; icao?: string };
+    number: number;
+    depart: AirportEndpoint;
+    arrive: AirportEndpoint;
+    confirmationNumber?: string;
+    travelerNames?: string[];
+    notes?: string;
+  },
+): Block {
+  const airline: Record<string, string> = { iata: args.airline.iata };
+  if (args.airline.icao) airline.icao = args.airline.icao;
+  airline.name = args.airline.name;
+  airline.localizedName = args.airline.name;
+  return {
+    id: generateBlockId(),
+    type: "flight",
+    flightInfo: { airline, number: args.number },
+    depart: { ...args.depart, type: "depart" },
+    arrive: { ...args.arrive, type: "arrive" },
+    addedBy: { type: "user", userId },
+    text: buildNoteDelta(args.notes),
+    travelerNames: args.travelerNames ?? [],
+    confirmationNumber: args.confirmationNumber ?? "",
+    attachments: [],
+  } as unknown as Block;
+}
+
+type ReservationSectionType = "flights" | "transit" | "rentalCars";
+
 const TRANSIT_SECTION_META: Record<
-  "transit" | "rentalCars",
+  ReservationSectionType,
   { heading: string; placeMarkerIcon: string; placeMarkerColor: string }
 > = {
+  // Unverified guess: every captured trip already had a Flights section, so the
+  // web app's marker values for a new one have never been observed.
+  flights: { heading: "Flights", placeMarkerIcon: "airplane", placeMarkerColor: "#3d8ed8" },
   transit: { heading: "Transit", placeMarkerIcon: "subway", placeMarkerColor: "#17b978" },
   rentalCars: { heading: "Rental cars", placeMarkerIcon: "car", placeMarkerColor: "#38a4a6" },
 };
@@ -502,7 +539,7 @@ const TRANSIT_SECTION_META: Record<
  */
 export function sectionInsertOp(
   trip: TripPlan,
-  sectionType: "transit" | "rentalCars",
+  sectionType: ReservationSectionType,
   block: Block,
 ): Json0Op {
   const sections = trip.itinerary.sections;
@@ -624,11 +661,11 @@ export function validateTimeInputs(startTime?: string, endTime?: string): void {
       `Invalid end_time: "${endTime}". Hours must be between 00 and 23, and minutes between 00 and 59.`,
     );
   }
-  // Format is validated above, so a lexicographic compare on zero-padded HH:mm
-  // is equivalent to a chronological compare.
-  if (startTime && endTime && startTime >= endTime) {
+  // An end_time earlier than start_time is allowed and means the block runs past
+  // midnight (e.g. 22:00–01:30), which the Wanderlog web app also accepts.
+  if (startTime && endTime && startTime === endTime) {
     throw new WanderlogValidationError(
-      `end_time (${endTime}) must be after start_time (${startTime}).`,
+      `end_time (${endTime}) must differ from start_time (${startTime}).`,
     );
   }
 }
@@ -699,6 +736,43 @@ export function buildNoteReplaceDelta(
   }
   if (Object.keys(format).length > 0) ops.push({ retain: 1, attributes: format });
   return ops;
+}
+
+/**
+ * Appends inline text to the end of an existing note, after a space, without
+ * touching the existing text or formatting. Text starting with punctuation
+ * (". Free.") attaches directly, so a note written without a final full stop
+ * can be continued as a new sentence. The insert goes ahead of the
+ * document's trailing newline, which keeps the last line's list format. An
+ * empty note is replaced instead, so it doesn't start with a stray space.
+ */
+export function buildNoteAppendDelta(
+  existing: QuillDelta | undefined,
+  text: string,
+): Array<Record<string, unknown>> {
+  const before = normalizeNote(deltaPlainText(existing));
+  if (before.trim() === "") return buildNoteReplaceDelta(existing, text);
+
+  const lastOp = existing?.ops?.at(-1);
+  const keepsTerminator = typeof lastOp?.insert === "string" && lastOp.insert.endsWith("\n");
+  const length = quillLength(existing);
+  const ops: DeltaOp[] = [{ retain: keepsTerminator ? length - 1 : length }];
+  const separator = appendSeparator(before, text);
+  ops.push(...markdownToDelta(`${separator}${normalizeNote(text)}`, { blocks: false }));
+  if (!keepsTerminator) ops.push({ insert: "\n" });
+  return ops;
+}
+
+/** Plain text a note has after buildNoteAppendDelta. */
+export function appendedNotePlainText(existing: QuillDelta | undefined, text: string): string {
+  const before = normalizeNote(deltaPlainText(existing));
+  const added = deltaPlainText(markdownToDelta(normalizeNote(text), { blocks: false }));
+  if (before.trim() === "") return normalizeNote(deltaPlainText(markdownToDelta(text)));
+  return `${before}${appendSeparator(before, text)}${added}`;
+}
+
+function appendSeparator(before: string, text: string): string {
+  return /\s$/.test(before) || /^[.,;:!?)]/.test(text) ? "" : " ";
 }
 
 /** Note text as a fresh Quill document, with the trailing newline Quill expects. */

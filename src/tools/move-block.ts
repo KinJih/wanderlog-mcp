@@ -3,9 +3,16 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
-import { resolvePlaceRef, type PlaceRefMatch } from "../resolvers/place-ref.js";
-import type { Block, Section, TripPlan } from "../types.js";
-import { isPlaceBlock, isTransitBlock } from "../types.js";
+import type { PlaceRefMatch } from "../resolvers/place-ref.js";
+import type { TripPlan } from "../types.js";
+import {
+  NOTE_REF_HINT,
+  blockLabel,
+  findBlockCandidates,
+  parseNoteRef,
+  pickUniqueBlock,
+  sectionLabel,
+} from "./block-ref.js";
 import { submitOp } from "./shared.js";
 
 export const moveBlockInputSchema = z
@@ -15,7 +22,7 @@ export const moveBlockInputSchema = z
       .string()
       .min(1)
       .describe(
-        "Natural-language reference to the place or reservation block to move. Uses the same names, role keywords, day filters, and ordinal prefixes as wanderlog_remove_place.",
+        `Reference to the block to move: a place or reservation, using the same names, role keywords, day filters, and ordinal prefixes as wanderlog_remove_place, or a note. ${NOTE_REF_HINT}`,
       ),
     position: z
       .number()
@@ -30,14 +37,14 @@ export const moveBlockInputSchema = z
       .min(1)
       .optional()
       .describe(
-        "Move immediately before this naturally referenced place or reservation block in the same section. Notes and checklists are not valid targets.",
+        'Move immediately before this place, reservation, or note ("note: …") in the same section. Checklists are not valid targets.',
       ),
     after: z
       .string()
       .min(1)
       .optional()
       .describe(
-        "Move immediately after this naturally referenced place or reservation block in the same section. Notes and checklists are not valid targets.",
+        'Move immediately after this place, reservation, or note ("note: …") in the same section. Checklists are not valid targets.',
       ),
   })
   .refine(
@@ -49,18 +56,20 @@ export const moveBlockInputSchema = z
   );
 
 export const moveBlockDescription = `
-Moves an existing place or reservation block to another position within its current Wanderlog
-section without deleting or recreating it. The original block ID, notes, images, times, booking
-details, and other metadata are preserved.
+Moves an existing place, reservation, or note block to another position within its current
+Wanderlog section without deleting or recreating it. The original block ID, notes, images, times,
+booking details, and other metadata are preserved.
 
-Select the block using the same natural-language references as wanderlog_remove_place, including
-day filters and ordinal prefixes. Choose exactly one destination:
+Select a place or reservation using the same natural-language references as
+wanderlog_remove_place, including day filters and ordinal prefixes. Select a note with "note:"
+followed by part of its text, e.g. "note: Walk to the museum". Choose exactly one destination:
   - position: a 1-based position in the section's complete displayed block order
-  - before: another place or reservation block in the same section
-  - after: another place or reservation block in the same section
+  - before: another place, reservation, or note in the same section
+  - after: another place, reservation, or note in the same section
 
-Positions count all displayed blocks, including notes and checklists — but notes and checklists
-cannot be used as before/after targets, which resolve only to place or reservation blocks.
+Positions count all displayed blocks, including notes and checklists. Checklists cannot be moved
+or used as before/after targets. When a note's text matches notes on several days, the one in
+the same section as the before/after target is used.
 Cross-section moves are not supported; do not emulate them by removing and re-adding the block,
 which discards its ID, notes, times, and booking details. If a reference is ambiguous, nothing is
 changed and the tool returns candidates for a more specific retry.
@@ -125,32 +134,29 @@ function buildMove(
   ops: Json0Op[];
   afterApply: (snapshot: TripPlan) => MoveOutcome;
 } {
-  const source = resolveUniqueBlock(trip, args.block, "block");
+  const { source, target, relation } = resolveMoveRefs(trip, args);
   const sourceIndex = source.blockIndex;
   let destinationIndex: number;
 
-  if (args.position !== undefined) {
-    if (args.position > source.section.blocks.length) {
+  if (target === undefined) {
+    const position = args.position!;
+    if (position > source.section.blocks.length) {
       throw new WanderlogValidationError(
-        `Position ${args.position} is outside ${formatSection(source.section)}, which has ${source.section.blocks.length} blocks.`,
+        `Position ${position} is outside ${sectionLabel(source.section)}, which has ${source.section.blocks.length} blocks.`,
         `Use a position from 1 to ${source.section.blocks.length}, or use before/after with another block in the section.`,
       );
     }
-    destinationIndex = args.position - 1;
+    destinationIndex = position - 1;
   } else {
-    const relation = args.before !== undefined ? "before" : "after";
-    const targetRef = args.before ?? args.after!;
-    const target = resolveUniqueBlock(trip, targetRef, `${relation} target`);
-
     if (target.sectionIndex !== source.sectionIndex) {
       throw new WanderlogValidationError(
-        `Cannot move ${blockName(source.block)} ${relation} ${blockName(target.block)} because they are in different sections.`,
+        `Cannot move ${blockLabel(source.block)} ${relation} ${blockLabel(target.block)} because they are in different sections.`,
         "Cross-section moves are not supported. Choose a target in the same day or section.",
       );
     }
     if (target.block.id === source.block.id) {
       throw new WanderlogValidationError(
-        `Cannot move ${blockName(source.block)} ${relation} itself.`,
+        `Cannot move ${blockLabel(source.block)} ${relation} itself.`,
       );
     }
 
@@ -165,8 +171,8 @@ function buildMove(
   const originalBlock = structuredClone(source.block);
   const outcome: MoveOutcome = {
     moved: destinationIndex !== sourceIndex,
-    blockName: blockName(source.block),
-    sectionLabel: formatSection(source.section),
+    blockName: blockLabel(source.block),
+    sectionLabel: sectionLabel(source.section),
     tripTitle: trip.title,
     fromPosition: sourceIndex + 1,
     toPosition: destinationIndex + 1,
@@ -204,47 +210,31 @@ function buildMove(
   };
 }
 
-function resolveUniqueBlock(trip: TripPlan, ref: string, label: string): PlaceRefMatch {
-  const result = resolvePlaceRef(trip, ref);
-  if (result.kind === "none") {
-    throw new WanderlogValidationError(
-      `No itinerary block matching "${ref}" was found in "${trip.title}".`,
-      "Use wanderlog_get_trip to inspect the current itinerary, then retry with a more specific name or role.",
-    );
+function resolveMoveRefs(
+  trip: TripPlan,
+  args: Args,
+): { source: PlaceRefMatch; target?: PlaceRefMatch; relation?: "before" | "after" } {
+  let sourceCandidates = findBlockCandidates(trip, args.block);
+  if (args.position !== undefined) {
+    return { source: pickUniqueBlock(trip, args.block, "block", sourceCandidates) };
   }
-  if (result.kind === "ambiguous") {
-    const candidates = result.candidates
-      .map(
-        (candidate, index) =>
-          `  ${index + 1}. ${blockName(candidate.block)} — ${formatSection(candidate.section)}`,
-      )
-      .join("\n");
-    throw new WanderlogValidationError(
-      `The ${label} reference "${ref}" is ambiguous:\n${candidates}`,
-      `Retry with an ordinal prefix such as "1st ${ref}" or add a day filter.`,
-    );
-  }
-  return result.match;
-}
 
-function blockName(block: Block): string {
-  if (isPlaceBlock(block)) return block.place.name;
-  if (block.type === "flight") {
-    const flightInfo = "flightInfo" in block ? block.flightInfo : undefined;
-    const airline = flightInfo?.airline?.iata;
-    const number = flightInfo?.number;
-    return airline || number ? `${airline ?? ""}${number ?? ""} flight` : "flight";
+  const relation = args.before !== undefined ? "before" : "after";
+  const targetRef = args.before ?? args.after!;
+  let targetCandidates = findBlockCandidates(trip, targetRef);
+  // A note's wording often repeats across days ("Walk back to the hotel"), so
+  // a note reference is narrowed to the section of a uniquely resolved partner.
+  if (parseNoteRef(args.block) !== null && targetCandidates.length === 1) {
+    const narrowed = findBlockCandidates(trip, args.block, targetCandidates[0]!.section.id);
+    if (narrowed.length > 0) sourceCandidates = narrowed;
   }
-  if (isTransitBlock(block)) {
-    return block.carrier ? `${block.carrier} ${block.type}` : block.type;
+  if (parseNoteRef(targetRef) !== null && sourceCandidates.length === 1) {
+    const narrowed = findBlockCandidates(trip, targetRef, sourceCandidates[0]!.section.id);
+    if (narrowed.length > 0) targetCandidates = narrowed;
   }
-  if (block.type === "rentalCar") return "rental car";
-  return `${block.type} block`;
-}
-
-function formatSection(section: Section): string {
-  if (section.mode === "dayPlan" && section.date) {
-    return `day ${section.date}`;
-  }
-  return `"${section.heading || section.type}"`;
+  return {
+    source: pickUniqueBlock(trip, args.block, "block", sourceCandidates),
+    target: pickUniqueBlock(trip, targetRef, `${relation} target`, targetCandidates),
+    relation,
+  };
 }

@@ -16,6 +16,7 @@ export type PlaceData = {
   business_status?: string;
   opening_hours?: { weekday_text?: string[] };
   amenities?: Record<string, boolean>;
+  address_components?: Array<{ long_name: string; short_name: string; types: string[] }>;
 };
 
 export type HotelBooking = {
@@ -69,12 +70,14 @@ export type ChecklistBlock = {
 };
 
 export type AirportEndpoint = {
+  type?: "depart" | "arrive";
   date?: string;
   time?: string;
   airport?: {
     name?: string;
     iata?: string;
     cityName?: string;
+    googlePlace?: PlaceData;
   };
 };
 
@@ -82,13 +85,16 @@ export type FlightBlock = {
   id: number;
   type: "flight";
   flightInfo?: {
-    airline?: { name?: string; iata?: string };
+    airline?: { name?: string; iata?: string; icao?: string; localizedName?: string };
     number?: number | string;
   };
   depart?: AirportEndpoint;
   arrive?: AirportEndpoint;
   confirmationNumber?: string;
   travelerNames?: string[];
+  addedBy?: { type: string; userId: number };
+  text?: QuillDelta;
+  attachments?: unknown[];
 };
 
 /**

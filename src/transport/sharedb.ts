@@ -7,6 +7,8 @@ import type { TripPlan } from "../types.js";
 
 export type { Json0Op };
 
+export const WS_TIMEOUT_MS = 300_000;
+
 type InitFrame = {
   a: "init";
   id: string;
@@ -79,6 +81,10 @@ export class ShareDBClient extends EventEmitter {
   private subscribePromise?: Promise<TripPlan>;
   private reconnectTimer?: NodeJS.Timeout;
 
+  private get timeoutMs(): number {
+    return this.config.wsTimeoutMs ?? WS_TIMEOUT_MS;
+  }
+
   constructor(
     private readonly config: Config,
     private readonly tripKey: string,
@@ -149,7 +155,7 @@ export class ShareDBClient extends EventEmitter {
 
       const handshakeTimeout = setTimeout(() => {
         fail(new WanderlogError("ShareDB handshake timeout", "ws_timeout"));
-      }, 10_000);
+      }, this.timeoutMs);
 
       ws.on("message", (raw) => {
         if (isStale()) return;
@@ -237,7 +243,7 @@ export class ShareDBClient extends EventEmitter {
     // Server rejections arrive as bare {code, message} frames with no `a` and
     // no `seq` (observed: {code: 4001, message: "Too many requests"}). Without
     // this branch they fall through silently and the submit dies as an opaque
-    // 10s timeout. No seq means we can't attribute it — fail everything.
+    // timeout. No seq means we can't attribute it — fail everything.
     const bare = frame as { a?: string; code?: number; message?: string };
     if (bare.a === undefined && typeof bare.code === "number") {
       const code = bare.code === 4001 ? "rate_limited" : "ws_rejected";
@@ -411,7 +417,7 @@ export class ShareDBClient extends EventEmitter {
           this.subscribePending = undefined;
           reject(new WanderlogError("Subscribe timeout", "subscribe_timeout"));
         }
-      }, 10_000);
+      }, this.timeoutMs);
       const pending = { resolve, reject, timer };
       this.subscribePending = pending;
       try {
@@ -465,7 +471,7 @@ export class ShareDBClient extends EventEmitter {
           this.pendingOps.delete(seq);
           reject(new WanderlogError("Submit op timeout", "submit_timeout"));
         }
-      }, 10_000);
+      }, this.timeoutMs);
       this.pendingOps.set(seq, { resolve, reject, timer });
       try {
         this.send(frame);

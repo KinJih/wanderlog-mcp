@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AddressInfo } from "node:net";
 import { WebSocketServer, type WebSocket as WsSocket } from "ws";
-import { ShareDBClient, ShareDBPool } from "../../src/transport/sharedb.ts";
+import { ShareDBClient, ShareDBPool, WS_TIMEOUT_MS } from "../../src/transport/sharedb.ts";
 import { WanderlogAuthError, WanderlogError } from "../../src/errors.ts";
 
 describe("ShareDBClient reconnect logic", () => {
@@ -287,13 +287,13 @@ describe("ShareDBClient subscribe bookkeeping", () => {
     vi.spyOn(client as any, "send").mockImplementation(() => {});
 
     const first = client.subscribe();
-    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(WS_TIMEOUT_MS / 2);
     (client as any).failAllPending(new WanderlogError("WebSocket closed", "ws_closed"));
     await expect(first).rejects.toMatchObject({ code: "ws_closed" });
 
     const second = client.subscribe();
     // Past the first request's deadline, well within the second's.
-    await vi.advanceTimersByTimeAsync(6_000);
+    await vi.advanceTimersByTimeAsync(WS_TIMEOUT_MS / 2 + 1_000);
     const snapshot = { title: "Trip" };
     (client as any).handleFrame(
       subscribeAck(snapshot),

@@ -5,7 +5,9 @@ import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
 import { NOTE_MARKDOWN_HINT } from "../rich-text.js";
 import type { PlaceData } from "../types.js";
+import { NOTE_REF_HINT, countPlacements, positionIndex, resolveAnchor } from "./block-ref.js";
 import {
+  describeSection,
   buildNoteDelta,
   buildPlaceBlock,
   findBlockById,
@@ -67,6 +69,26 @@ export const addPlaceInputSchema = {
     .regex(/^\d{2}:\d{2}$/, "must be HH:mm")
     .optional()
     .describe("Optional end time in HH:mm format (e.g. '11:30'). Only used with start_time."),
+  position: z
+    .number()
+    .int()
+    .min(1)
+    .optional()
+    .describe(
+      "Optional 1-based position in the target day or section's complete block order (places, notes, checklists and reservations all count). Omit to append at the end.",
+    ),
+  before: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      `Optional block to insert the place immediately before: a place or reservation (same references as wanderlog_remove_place, including day filters such as "Central Park on May 4") or a note. ${NOTE_REF_HINT} Without day/section, the place goes into that block's day or section.`,
+    ),
+  after: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Optional block to insert the place immediately after; same references as 'before'."),
 };
 
 export const addPlaceDescription = `
@@ -87,6 +109,11 @@ wanderlog_add_note call because the note lives on the place itself in the itiner
 Use standalone wanderlog_add_note only for freestanding commentary between places (neighborhood
 context, multi-stop transit, day-level tips that aren't about a specific place).
 
+The place is appended unless one of these places it (use at most one, with a single destination):
+- position: a 1-based position in the day or section's complete block order
+- before / after: next to a place, reservation, or note ("note: <part of its text>"); the day or
+  section is then taken from that block unless "day"/"section" is also given
+
 Returns a confirmation including the resolved place name and where it was added.
 `.trim();
 
@@ -99,6 +126,9 @@ type Args = {
   note?: string;
   start_time?: string;
   end_time?: string;
+  position?: number;
+  before?: string;
+  after?: string;
 };
 
 export async function addPlace(
@@ -110,6 +140,16 @@ export async function addPlace(
     if (!args.place && !args.place_id) {
       throw new WanderlogValidationError("At least one of place or place_id must be provided");
     }
+    if (countPlacements(args) > 1) {
+      throw new WanderlogValidationError("Provide at most one of position, before, or after.");
+    }
+    if (countPlacements(args) === 1 && args.day && args.section) {
+      throw new WanderlogValidationError(
+        "position, before and after place the new place in one destination; give either day or section, not both.",
+      );
+    }
+    const anchorRef = args.before ?? args.after;
+    const relation = args.before !== undefined ? "before" : "after";
     const userId = requireUserId(ctx);
     const entry = await ctx.tripCache.getEntry(args.trip_key);
 
@@ -170,6 +210,10 @@ export async function addPlace(
         }
         targets.push({ sectionId: found.section.id, label: `section "${args.section}"` });
       }
+      if (targets.length === 0 && anchorRef !== undefined) {
+        const { anchor } = resolveAnchor(trip, anchorRef, relation);
+        targets.push({ sectionId: anchor.section.id, label: describeSection(anchor.section) });
+      }
       if (targets.length === 0) {
         const places = findPlacesToVisitSection(trip);
         if (!places) {
@@ -190,8 +234,16 @@ export async function addPlace(
           throw new WanderlogError("Target section moved or was removed", "stale_target");
         }
         const section = lockedEntry.snapshot.itinerary.sections[sectionIndex]!;
+        const count = section.blocks.length;
+        let index = count;
+        if (args.position !== undefined) {
+          index = positionIndex(args.position, count, target.label);
+        } else if (anchorRef !== undefined) {
+          index = resolveAnchor(lockedEntry.snapshot, anchorRef, relation, target).index;
+        }
+        if (index < count) target.label += ` at position ${index + 1}`;
         const block = buildPlaceBlock(detail, userId);
-        const blockPath = ["itinerary", "sections", sectionIndex, "blocks", section.blocks.length];
+        const blockPath = ["itinerary", "sections", sectionIndex, "blocks", index];
         const insertOps: Json0Op[] = [{ p: blockPath, li: block }];
         if (imageKeys.length > 0) {
           insertOps.push({ p: [...blockPath, "imageKeys"], oi: imageKeys });
