@@ -215,6 +215,37 @@ describe("addPlace into custom lists", () => {
     expect(placeNamesIn(entry.snapshot, "Coffee")).toEqual(["Satan's Coffee"]);
   });
 
+  it.each([{ position: 2 }, { before: "Park Güell" }, { after: "note: sunscreen" }])(
+    "rejects impossible placement in a new list without creating it (%o)",
+    async (placement) => {
+      const { ctx, entry, submittedOps } = makeFakeContext(tripWithLists());
+      const result = await addPlace(ctx, {
+        trip_key: "T",
+        place_id: "x",
+        section: "Coffee",
+        create_list_if_missing: true,
+        ...placement,
+      });
+      expect(result.isError).toBe(true);
+      expect(entry.snapshot.itinerary.sections.some((s) => s.heading === "Coffee")).toBe(false);
+      expect(submittedOps).toHaveLength(0);
+    },
+  );
+
+  it("creates a list and inserts at its first position in one submission", async () => {
+    const { ctx, entry, submittedOps } = makeFakeContext(tripWithLists());
+    const result = await addPlace(ctx, {
+      trip_key: "T",
+      place_id: "x",
+      section: "Coffee",
+      create_list_if_missing: true,
+      position: 1,
+    });
+    expect(result.isError).toBeUndefined();
+    expect(placeNamesIn(entry.snapshot, "Coffee")).toEqual(["Satan's Coffee"]);
+    expect(submittedOps).toHaveLength(1);
+  });
+
   it("creates a new list instead of redirecting into a partial match", async () => {
     const { ctx, entry } = makeFakeContext(tripWithLists("Coffee Roasters"));
     const result = await addPlace(ctx, {

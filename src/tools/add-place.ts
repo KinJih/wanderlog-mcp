@@ -4,7 +4,7 @@ import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolveDay } from "../resolvers/day.js";
 import { NOTE_MARKDOWN_HINT } from "../rich-text.js";
-import type { PlaceData } from "../types.js";
+import type { PlaceData, Section } from "../types.js";
 import { NOTE_REF_HINT, countPlacements, positionIndex, resolveAnchor } from "./block-ref.js";
 import {
   describeSection,
@@ -215,7 +215,7 @@ export async function addPlace(
     const mutation = await submitOp(ctx, args.trip_key, async (lockedEntry, submit) => {
       const trip = lockedEntry.snapshot;
       const tripTitle = trip.title;
-      type Target = { sectionId: number; label: string };
+      type Target = { sectionId: number; label: string; newSection?: Section };
       const targets: Target[] = [];
 
       if (args.day) {
@@ -243,10 +243,11 @@ export async function addPlace(
           }
           const heading = args.section.trim();
           const created = buildSectionObject(heading);
-          await submit([
-            { p: ["itinerary", "sections", trip.itinerary.sections.length], li: created },
-          ]);
-          targets.push({ sectionId: created.id, label: `new list "${heading}"` });
+          targets.push({
+            sectionId: created.id,
+            newSection: created,
+            label: `new list "${heading}"`,
+          });
         } else {
           const found = resolved.match;
           if (found.section.mode === "dayPlan") {
@@ -280,13 +281,14 @@ export async function addPlace(
       }
 
       for (const target of targets) {
-        const sectionIndex = lockedEntry.snapshot.itinerary.sections.findIndex(
-          (section) => section.id === target.sectionId,
-        );
-        if (sectionIndex < 0) {
+        const sections = lockedEntry.snapshot.itinerary.sections;
+        const sectionIndex = target.newSection
+          ? sections.length
+          : sections.findIndex((section) => section.id === target.sectionId);
+        const section = target.newSection ?? sections[sectionIndex];
+        if (!section) {
           throw new WanderlogError("Target section moved or was removed", "stale_target");
         }
-        const section = lockedEntry.snapshot.itinerary.sections[sectionIndex]!;
         const count = section.blocks.length;
         let index = count;
         if (args.position !== undefined) {
@@ -297,7 +299,11 @@ export async function addPlace(
         if (index < count) target.label += ` at position ${index + 1}`;
         const block = buildPlaceBlock(detail, userId);
         const blockPath = ["itinerary", "sections", sectionIndex, "blocks", index];
-        const insertOps: Json0Op[] = [{ p: blockPath, li: block }];
+        const insertOps: Json0Op[] = [];
+        if (target.newSection) {
+          insertOps.push({ p: ["itinerary", "sections", sectionIndex], li: target.newSection });
+        }
+        insertOps.push({ p: blockPath, li: block });
         if (imageKeys.length > 0) {
           insertOps.push({ p: [...blockPath, "imageKeys"], oi: imageKeys });
         }
