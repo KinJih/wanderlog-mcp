@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import type { Config } from "../../src/config.ts";
 import { expect, it, vi } from "vitest";
 
 const http = vi.hoisted(() => ({
@@ -6,6 +7,7 @@ const http = vi.hoisted(() => ({
   listen: vi.fn(),
   getUser: vi.fn(async () => ({ id: 1 })),
   closeAll: vi.fn(),
+  poolConfig: vi.fn(),
   handleRequest: vi.fn<() => Promise<void>>(),
 }));
 vi.mock("@modelcontextprotocol/sdk/server/express.js", () => ({
@@ -29,6 +31,9 @@ vi.mock("../../src/transport/rest.js", () => ({
 }));
 vi.mock("../../src/transport/sharedb.js", () => ({
   ShareDBPool: class {
+    constructor(config: Config) {
+      http.poolConfig(config);
+    }
     closeAll = http.closeAll;
   },
 }));
@@ -54,6 +59,7 @@ it("keeps a shared context through a long request and evicts it after an idle TT
     const short = handle(request, new EventEmitter());
     await short;
     expect(http.getUser).toHaveBeenCalledTimes(1);
+    expect(http.poolConfig).toHaveBeenCalledWith(expect.objectContaining({ wsTimeoutMs: 600_000 }));
     await vi.advanceTimersByTimeAsync(12 * minute);
     expect(http.closeAll).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(minute);
@@ -68,6 +74,20 @@ it("keeps a shared context through a long request and evicts it after an idle TT
     }
     on.mockRestore();
     vi.useRealTimers();
+    vi.unstubAllEnvs();
+  }
+});
+
+it("rejects an invalid HTTP timeout at startup before listening", async () => {
+  vi.resetModules();
+  http.listen.mockClear();
+  vi.stubEnv("WANDERLOG_WS_TIMEOUT_MS", "600001");
+  try {
+    await expect(import("../../src/http.ts")).rejects.toThrow(
+      /WANDERLOG_WS_TIMEOUT_MS.*1 to 600000/,
+    );
+    expect(http.listen).not.toHaveBeenCalled();
+  } finally {
     vi.unstubAllEnvs();
   }
 });
