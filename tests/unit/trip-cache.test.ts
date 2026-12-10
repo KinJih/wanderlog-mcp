@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { TripCache } from "../../src/cache/trip-cache.ts";
 import type { AppContext } from "../../src/context.ts";
 import type { Json0Op } from "../../src/ot/apply.ts";
@@ -99,6 +99,31 @@ function makeCache(): {
 }
 
 describe("TripCache subscription lifecycle", () => {
+  it("waits past five seconds for a cold read and reuses the subscribed snapshot", async () => {
+    vi.useFakeTimers();
+    try {
+      const { cache, pool } = makeCache();
+      const client = pool.get("tripA");
+      const subscribe = client.subscribe.bind(client);
+      vi.spyOn(client, "subscribe").mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 6_000));
+        return subscribe();
+      });
+      const settled = vi.fn();
+      const cold = cache.get("tripA").then(settled, settled);
+      await vi.advanceTimersByTimeAsync(5_001);
+      expect(settled).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(999);
+      await cold;
+      const warm = await cache.get("tripA");
+      expect(warm.title).toBe("tripA snapshot 1");
+      expect(settled.mock.calls[0]![0]).toBe(warm);
+      expect(client.subscribe).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("unregisters client listeners and evicts the client on invalidate", async () => {
     const { cache, pool } = makeCache();
 
