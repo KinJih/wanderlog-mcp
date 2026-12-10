@@ -236,7 +236,8 @@ Wanderlog doesn't have a public API, so wanderlog-mcp authenticates using your b
 #### Claude Code
 
 ```bash
-claude mcp add --transport stdio --env WANDERLOG_COOKIE="s%3A...your value here..." wanderlog-mcp -- node "/absolute/path/to/wanderlog-mcp/dist/index.js"
+claude mcp add --env WANDERLOG_COOKIE="s%3A...your value here..." \
+  --transport stdio wanderlog-mcp -- node "/absolute/path/to/wanderlog-mcp/dist/index.js"
 ```
 
 #### Claude Desktop

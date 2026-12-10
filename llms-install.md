@@ -27,14 +27,15 @@ This cookie is sensitive and should be treated like a password.
 2. Open browser DevTools.
 3. Find the `connect.sid` cookie for `https://wanderlog.com`.
 4. Copy its full value.
-5. Configure the MCP client to launch the built server with Node with `WANDERLOG_COOKIE` set to that value.
+5. Configure the MCP client to launch the built server with Node and pass the cookie as `WANDERLOG_COOKIE`.
 
 ## Example configuration patterns
 
 ### Claude Code
 
 ```bash
-claude mcp add --transport stdio --env WANDERLOG_COOKIE="s%3A...your value here..." wanderlog-mcp -- node "/absolute/path/to/wanderlog-mcp/dist/index.js"
+claude mcp add --env WANDERLOG_COOKIE="s%3A...your value here..." \
+  --transport stdio wanderlog-mcp -- node "/absolute/path/to/wanderlog-mcp/dist/index.js"
 ```
 
 ### Claude Desktop
