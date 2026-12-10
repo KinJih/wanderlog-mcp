@@ -1,10 +1,9 @@
 # wanderlog-mcp
 
-[![npm](https://img.shields.io/npm/v/wanderlog-mcp)](https://www.npmjs.com/package/wanderlog-mcp)
-[![npm downloads](https://img.shields.io/npm/dm/wanderlog-mcp)](https://www.npmjs.com/package/wanderlog-mcp)
+This is a community-maintained fork of [shaikhspeare/wanderlog-mcp](https://github.com/shaikhspeare/wanderlog-mcp). It is not affiliated with or endorsed by Wanderlog.
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22-brightgreen)](https://nodejs.org/)
-[![Coverage Status](https://coveralls.io/repos/github/shaikhspeare/wanderlog-mcp/badge.svg?branch=main)](https://coveralls.io/github/shaikhspeare/wanderlog-mcp?branch=main)
 
 An MCP server that lets Claude (or any MCP-compatible agent) view and build [Wanderlog](https://wanderlog.com) trip itineraries through conversation.
 
@@ -195,9 +194,20 @@ metadata. Position 1 selects the first place/list, and the current count selects
 
 ## Setup
 
-### Step 1 — Get your Wanderlog session cookie
+### Step 1 — Build the fork from GitHub
 
-Wanderlog doesn't have a public API, so wanderlog-mcp authenticates using your browser session cookie (`connect.sid`). It's valid for roughly a year and never leaves your machine.
+```bash
+git clone https://github.com/KinJih/wanderlog-mcp
+cd wanderlog-mcp
+npm ci
+npm run build
+```
+
+Your MCP client launches the server with `node dist/index.js`. In the client examples below, replace `/absolute/path/to/wanderlog-mcp/dist/index.js` with the full path to the built file on your machine.
+
+### Step 2 — Get your Wanderlog session cookie
+
+Wanderlog doesn't have a public API, so wanderlog-mcp authenticates using your browser session cookie (`connect.sid`). The local server sends it to Wanderlog to authenticate requests.
 
 **Treat it like a password** — it grants the same access you have in the Wanderlog UI.
 
@@ -221,13 +231,12 @@ Wanderlog doesn't have a public API, so wanderlog-mcp authenticates using your b
 > **Why can't I use `document.cookie` in the console?**
 > Wanderlog sets `connect.sid` with the `HttpOnly` flag, which deliberately blocks JavaScript from reading it (XSS protection). DevTools bypasses this restriction — that's why it works and the console doesn't.
 
-### Step 2 — Configure your MCP client
+### Step 3 — Configure your MCP client
 
 #### Claude Code
 
 ```bash
-claude mcp add wanderlog-mcp npx wanderlog-mcp \
-  --env WANDERLOG_COOKIE="s%3A...your value here..."
+claude mcp add --transport stdio --env WANDERLOG_COOKIE="s%3A...your value here..." wanderlog-mcp -- node "/absolute/path/to/wanderlog-mcp/dist/index.js"
 ```
 
 #### Claude Desktop
@@ -242,8 +251,8 @@ Edit `claude_desktop_config.json`:
 {
   "mcpServers": {
     "wanderlog": {
-      "command": "npx",
-      "args": ["wanderlog-mcp"],
+      "command": "node",
+      "args": ["/absolute/path/to/wanderlog-mcp/dist/index.js"],
       "env": {
         "WANDERLOG_COOKIE": "s%3A...your value here..."
       }
@@ -262,8 +271,8 @@ Settings → MCP → Add server, or edit `~/.cursor/mcp.json`:
 {
   "mcpServers": {
     "wanderlog": {
-      "command": "npx",
-      "args": ["wanderlog-mcp"],
+      "command": "node",
+      "args": ["/absolute/path/to/wanderlog-mcp/dist/index.js"],
       "env": {
         "WANDERLOG_COOKIE": "s%3A...your value here..."
       }
@@ -281,8 +290,8 @@ Add to your workspace `.vscode/mcp.json`:
   "servers": {
     "wanderlog": {
       "type": "stdio",
-      "command": "npx",
-      "args": ["wanderlog-mcp"],
+      "command": "node",
+      "args": ["/absolute/path/to/wanderlog-mcp/dist/index.js"],
       "env": {
         "WANDERLOG_COOKIE": "s%3A...your value here..."
       }
@@ -297,8 +306,8 @@ Edit `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.wanderlog]
-command = "npx"
-args = ["wanderlog-mcp"]
+command = "node"
+args = ["/absolute/path/to/wanderlog-mcp/dist/index.js"]
 
 [mcp_servers.wanderlog.env]
 WANDERLOG_COOKIE = "s%3A...your value here..."
@@ -306,13 +315,7 @@ WANDERLOG_COOKIE = "s%3A...your value here..."
 
 Run `/mcp` inside Codex to confirm the server loaded.
 
-#### Smithery (one-click install)
-
-```bash
-npx @smithery/cli install wanderlog-mcp --client claude
-```
-
-### Step 3 — Verify
+### Step 4 — Verify
 
 Ask your agent: _"What trips do I have in Wanderlog?"_
 
@@ -328,14 +331,14 @@ The cookie lasts about a year but can die sooner if you log out of wanderlog.com
 
 > **Wanderlog session invalid or expired** — Capture a fresh connect.sid cookie from wanderlog.com DevTools and update WANDERLOG_COOKIE in your MCP config.
 
-Repeat Step 1 above, update your config, and restart your MCP client.
+Repeat Step 2 above, update your config, and restart your MCP client.
 
 ## Troubleshooting
 
 **Server starts but list_trips returns an auth error**
 Your cookie is expired or wrong. Re-capture it from DevTools and update your config.
 
-**`npx wanderlog-mcp` hangs or does nothing**
+**`node dist/index.js` waits without displaying a prompt**
 The server speaks stdio MCP — it's designed to be launched by an MCP host, not run directly in a terminal. Run it through Claude Code or Claude Desktop as described above.
 
 **Tools work but the agent ignores notes/checklists**
@@ -350,7 +353,11 @@ The server injects instructions into the MCP `initialize` response that tell the
 
 ## Known limitations
 
+The server uses Wanderlog’s private web-client API, which may change without notice.
+
 When a trip has no Flights section, adding its first flight creates one with an `airplane` marker and color `#3d8ed8`. These values are unverified because every captured trip already had a Flights section. Adding a flight to an existing section preserves its appearance.
+
+Upstream PR #93 is deferred. It gives a cold `wanderlog_get_trip` read five seconds to subscribe before falling back to REST. That fixed read deadline conflicts with this fork’s configurable WebSocket timeout for slow subscriptions. [Upstream PR #93](https://github.com/shaikhspeare/wanderlog-mcp/pull/93)
 
 ## Contributing
 
@@ -366,14 +373,12 @@ For changes to transport or tool code, also run:
 npm run test:integration
 ```
 
-## Disclaimer
+## Credits
 
-wanderlog-mcp is an unofficial third-party tool, not affiliated with or endorsed by Wanderlog. It works by calling Wanderlog's private web-client API, which may change without notice. Use at your own risk.
+- Ali Shaikh (shaikhspeare) created the original server. [Upstream repository](https://github.com/shaikhspeare/wanderlog-mcp)
+- Zichen Zhang (u8cat) added flights, note and place positioning, `append_note`, note support in `wanderlog_move_block`, and `wanderlog_get_trip` refresh. [u8cat fork](https://github.com/u8cat/wanderlog-mcp)
+- markmace contributed custom-list matching, list creation and discovery, and batch place moves. [Upstream PR #106](https://github.com/shaikhspeare/wanderlog-mcp/pull/106)
 
 ## License
 
 MIT — see [LICENSE](LICENSE)
-
----
-
-Made by [shaikhspeare](https://github.com/shaikhspeare)

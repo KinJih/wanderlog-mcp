@@ -24,12 +24,19 @@
     "ai-agent"
   ],
   "author": "shaikhspeare",
+  "contributors": [
+    "Zichen Zhang (https://github.com/u8cat)",
+    "markmace (https://github.com/markmace)"
+  ],
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/shaikhspeare/wanderlog-mcp.git"
+    "url": "git+https://github.com/KinJih/wanderlog-mcp.git"
   },
-  "homepage": "https://github.com/shaikhspeare/wanderlog-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/KinJih/wanderlog-mcp/issues"
+  },
+  "homepage": "https://github.com/KinJih/wanderlog-mcp#readme",
   "scripts": {
     "build": "tsc",
     "dev": "tsx --env-file=.env src/index.ts",
