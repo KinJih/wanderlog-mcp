@@ -67,42 +67,52 @@ export class TripCache {
     const { geos } = await this.rest.getTripWithResources(tripKey);
 
     const client = this.pool.get(tripKey);
+    let entry: CacheEntry | undefined;
+    const pendingOps: Array<{ ops: Json0Op[]; version: number }> = [];
+    const remoteOpListener = (ops: Json0Op[], version: number) => {
+      if (!entry) {
+        pendingOps.push({ ops, version });
+        return;
+      }
+      if (this.entries.get(tripKey) !== entry) return;
+      try {
+        entry.snapshot = applyOp(entry.snapshot, ops);
+        entry.version = version;
+      } catch {
+        this.deleteEntry(tripKey);
+      }
+    };
+    const closedListener = () => {
+      if (this.entries.get(tripKey)?.client === client) {
+        // Retiring the client suppresses background resubscription, which
+        // could otherwise refresh the client without refreshing this cache.
+        this.deleteEntry(tripKey);
+      }
+    };
+
+    client.on("remoteOp", remoteOpListener);
+    client.on("closed", closedListener);
     try {
-      const snapshot = await client.subscribe();
-
-      const remoteOpListener = (ops: Json0Op[], version: number) => {
-        const current = this.entries.get(tripKey);
-        if (!current || current.client !== client) return;
-        try {
-          current.snapshot = applyOp(current.snapshot, ops);
-          current.version = version;
-        } catch {
-          this.deleteEntry(tripKey);
-        }
-      };
-      const closedListener = () => {
-        if (this.entries.get(tripKey)?.client === client) {
-          // Retiring the client suppresses background resubscription, which
-          // could otherwise refresh the client without refreshing this cache.
-          this.deleteEntry(tripKey);
-        }
-      };
-
-      client.on("remoteOp", remoteOpListener);
-      client.on("closed", closedListener);
+      let snapshot = await client.subscribe();
 
       if (!client.isSubscribed) {
-        client.off("remoteOp", remoteOpListener);
-        client.off("closed", closedListener);
         throw new WanderlogError(
           `Trip ${tripKey} subscription closed before it could be cached`,
           "ws_closed",
         );
       }
 
-      const entry: CacheEntry = {
+      let version = client.snapshotVersion;
+      for (const pending of pendingOps) {
+        if (pending.version <= version) continue;
+        snapshot = applyOp(snapshot, pending.ops);
+        version = pending.version;
+      }
+      pendingOps.length = 0;
+
+      entry = {
         snapshot,
-        version: client.version,
+        version,
         geos,
         client,
         remoteOpListener,
@@ -111,6 +121,8 @@ export class TripCache {
       this.entries.set(tripKey, entry);
       return entry;
     } catch (err) {
+      client.off("remoteOp", remoteOpListener);
+      client.off("closed", closedListener);
       this.pool.evict(tripKey, client);
       throw err;
     }

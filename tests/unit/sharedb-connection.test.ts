@@ -5,6 +5,7 @@ import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import { addHotel } from "../../src/tools/add-hotel.ts";
 import { annotatePlace } from "../../src/tools/annotate-place.ts";
+import { submitOp } from "../../src/tools/shared.ts";
 import { ShareDBClient, ShareDBPool, WS_TIMEOUT_MS } from "../../src/transport/sharedb.ts";
 import { isPlaceBlock } from "../../src/types.ts";
 import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
@@ -347,9 +348,14 @@ describe("hotel writes through the live trip cache", () => {
       seq: insert.seq,
     });
     expect(remoteOp).toHaveBeenCalledTimes(earlierRemote && !delayed ? 1 : 0);
-    if (delayed) socket.receive({ ...earlierRemote, src: "collaborator", seq: insert.seq });
     if (scenario === "subscription closes after ack") socket.terminate();
     await flush();
+    if (delayed) {
+      expect(entry.version).toBe(7);
+      expect(replay).not.toHaveBeenCalled();
+      expect(latestSocket()).not.toBe(socket);
+      socket.receive({ ...earlierRemote, src: "collaborator", seq: insert.seq });
+    }
 
     const read = tripCache.getEntry("tripA");
     await flush();
@@ -404,5 +410,111 @@ describe("hotel writes through the live trip cache", () => {
       subscriptions,
     });
     if (subscriptions === 1) expect(updated).toBe(entry);
+  });
+});
+
+describe("cache updates across subscriptions", () => {
+  const remoteFrame = { a: "op", c: "TripPlans", d: "tripA", src: "collaborator" };
+  let pool: ShareDBPool;
+  let tripCache: TripCache;
+  let ctx: AppContext;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeWebSocket.instances = [];
+    pool = new ShareDBPool(config);
+    const rest = { getTripWithResources: vi.fn(async () => ({ geos: [] })) };
+    tripCache = new TripCache(rest as unknown as AppContext["rest"], pool);
+    ctx = { pool, tripCache, rest } as unknown as AppContext;
+  });
+
+  afterEach(() => {
+    pool.closeAll();
+    vi.useRealTimers();
+  });
+
+  async function openSubscription() {
+    await flush();
+    const socket = latestSocket();
+    completeHandshake(socket);
+    await flush();
+    expect(socket.sentActions()).toEqual(["hs", "s"]);
+    return socket;
+  }
+
+  it("applies immediate remote ops in order and skips ops already in the subscribe snapshot", async () => {
+    const read = tripCache.getEntry("tripA");
+    const socket = await openSubscription();
+    socket.receive({ ...remoteFrame, v: 6, op: [{ p: ["title", 1], si: "0" }] });
+    socket.receive({ ...SUBSCRIBE_ACK, data: { v: 7, data: { title: "t0" } } });
+    socket.receive({ ...remoteFrame, v: 7, op: [{ p: ["title", 2], si: "1" }] });
+    socket.receive({ ...remoteFrame, v: 8, op: [{ p: ["title", 3], si: "2" }] });
+
+    const entry = await read;
+    expect(entry.snapshot.title).toBe("t012");
+    expect(entry.version).toBe(9);
+    expect(entry.client.version).toBe(9);
+
+    socket.receive({ ...remoteFrame, v: 9, op: [{ p: ["title", 4], si: "3" }] });
+    expect((await tripCache.get("tripA")).title).toBe("t0123");
+  });
+
+  it("reads the live replacement entry when preparing a second batch", async () => {
+    const read = tripCache.getEntry("tripA");
+    const firstSocket = await openSubscription();
+    firstSocket.receive(SUBSCRIBE_ACK);
+    const original = await read;
+    const betweenBatches = Promise.withResolvers<void>();
+
+    const mutation = submitOp(ctx, "tripA", async (entry, submit) => {
+      await submit([{ p: ["title"], oi: "First batch" }]);
+      await betweenBatches.promise;
+      const { snapshot, version, client, geos } = entry;
+      expect(snapshot.title).toBe("Collaborator edit");
+      expect(version).toBe(10);
+      expect(client).not.toBe(original.client);
+      expect(client).toBe(pool.get("tripA"));
+      expect(geos).not.toBe(original.geos);
+      await submit([{ p: ["title", snapshot.title.length], si: " then second batch" }]);
+      return entry.snapshot.title;
+    });
+    const assertion = expect(mutation).resolves.toBe("Collaborator edit then second batch");
+    await flush();
+    firstSocket.receive({ ...remoteFrame, src: "sess", seq: firstSocket.sent.at(-1)!.seq, v: 8 });
+    const secondSocket = await openSubscription();
+    secondSocket.receive({ ...SUBSCRIBE_ACK, data: { v: 9, data: { title: "First batch" } } });
+    await flush();
+    secondSocket.receive({ ...remoteFrame, v: 9, op: [{ p: ["title"], oi: "Collaborator edit" }] });
+    betweenBatches.resolve();
+    await flush();
+    const secondBatch = secondSocket.sent.at(-1)!;
+    expect(secondBatch).toMatchObject({ a: "op", v: 10 });
+    secondSocket.receive({ ...remoteFrame, src: "sess", seq: secondBatch.seq, v: 10 });
+    await assertion;
+  });
+
+  it("reports a saved write and evicts the failed replacement subscription", async () => {
+    const mutation = submitOp(ctx, "tripA", (_entry, submit) =>
+      submit([{ p: ["title"], oi: "Saved title" }]),
+    );
+    const assertion = expect(mutation).rejects.toMatchObject({
+      code: "write_saved_unverified",
+      message: expect.stringContaining("saved the write"),
+      hint: expect.stringContaining("wanderlog_get_trip before retrying"),
+    });
+    const firstSocket = await openSubscription();
+    firstSocket.receive(SUBSCRIBE_ACK);
+    await flush();
+    firstSocket.receive({ ...remoteFrame, src: "sess", seq: firstSocket.sent.at(-1)!.seq, v: 8 });
+    const replacement = await openSubscription();
+    replacement.receive({ error: "Refetch failed" });
+    await assertion;
+
+    expect(pool.has("tripA")).toBe(false);
+    const read = tripCache.getEntry("tripA");
+    const freshSocket = await openSubscription();
+    freshSocket.receive({ ...SUBSCRIBE_ACK, data: { v: 9, data: { title: "Saved title" } } });
+    expect((await read).snapshot.title).toBe("Saved title");
+    expect(firstSocket.sentActions()).toEqual(["hs", "s", "op"]);
   });
 });

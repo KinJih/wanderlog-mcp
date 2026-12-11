@@ -8,6 +8,7 @@ import type { RestClient } from "../../src/transport/rest.ts";
 import type { ShareDBClient, ShareDBPool } from "../../src/transport/sharedb.ts";
 
 class FakeShareDBClient extends EventEmitter {
+  public snapshotVersion = 0;
   public isSubscribed = false;
   public subscribeCalled = 0;
   public submitCalled = 0;
@@ -23,6 +24,7 @@ class FakeShareDBClient extends EventEmitter {
 
   async subscribe() {
     this.subscribeCalled++;
+    this.snapshotVersion = this.version;
     this.isSubscribed = true;
     if (this.closeDuringSubscribe) this.isSubscribed = false;
     return {

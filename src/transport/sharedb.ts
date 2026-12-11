@@ -66,10 +66,11 @@ export class ShareDBClient extends EventEmitter {
   private reconnectAttempts = 0;
   private seqCounter = 0;
   private snapshot?: TripPlan;
+  private _snapshotVersion = 0;
   private _version = 0;
   private subscribed = false;
   private subscribePending?: {
-    resolve: (ack: SubscribeAckFrame) => void;
+    resolve: (snapshot: TripPlan) => void;
     reject: (err: Error) => void;
     timer: NodeJS.Timeout;
   };
@@ -98,6 +99,11 @@ export class ShareDBClient extends EventEmitter {
 
   get currentSnapshot(): TripPlan | undefined {
     return this.snapshot;
+  }
+
+  /** The version of the subscription snapshot, before any subsequent ops. */
+  get snapshotVersion(): number {
+    return this._snapshotVersion;
   }
 
   get isSubscribed(): boolean {
@@ -302,7 +308,15 @@ export class ShareDBClient extends EventEmitter {
       if (pending) {
         this.subscribePending = undefined;
         clearTimeout(pending.timer);
-        pending.resolve(frame as SubscribeAckFrame);
+        if (!frame.data) {
+          pending.reject(new WanderlogError("Subscribe ack missing snapshot", "subscribe_failed"));
+          return;
+        }
+        // An op can arrive before the subscribe promise resumes.
+        this.snapshot = frame.data.data;
+        this._snapshotVersion = this._version = frame.data.v;
+        this.subscribed = true;
+        pending.resolve(this.snapshot);
       }
       return;
     }
@@ -313,6 +327,8 @@ export class ShareDBClient extends EventEmitter {
   }
 
   private handleOpFrame(frame: OpFrame): void {
+    if (this.subscribed && frame.v < this._snapshotVersion) return;
+
     const isOurAck =
       frame.src === this.sessionId && frame.seq !== undefined && this.pendingOps.has(frame.seq);
 
@@ -411,7 +427,7 @@ export class ShareDBClient extends EventEmitter {
 
     if (this.subscribed && this.snapshot) return this.snapshot;
 
-    const ack = await new Promise<SubscribeAckFrame>((resolve, reject) => {
+    return new Promise<TripPlan>((resolve, reject) => {
       const timer = setTimeout(() => {
         if (this.subscribePending === pending) {
           this.subscribePending = undefined;
@@ -428,15 +444,6 @@ export class ShareDBClient extends EventEmitter {
         reject(err);
       }
     });
-
-    if (!ack.data) {
-      throw new WanderlogError("Subscribe ack missing snapshot", "subscribe_failed");
-    }
-
-    this.snapshot = ack.data.data;
-    this._version = ack.data.v;
-    this.subscribed = true;
-    return this.snapshot;
   }
 
   /**
