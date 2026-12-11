@@ -20,7 +20,7 @@ export const updateHotelInputSchema = {
   hotel: z
     .string()
     .describe(
-      "Exact hotel place name (ignoring case and extra whitespace), 1-based index in trip listing order (e.g. #2), or id:<id>. A bare number can also match a name.",
+      "Exact hotel place name (ignoring case and extra whitespace), 1-based hotel index in the full, unfiltered trip listing (e.g. #2), or id:<id>. A bare number can also match a name.",
     ),
   check_in: date.optional().describe("New check-in date, YYYY-MM-DD."),
   check_out: date.optional().describe("New check-out date, YYYY-MM-DD."),
@@ -35,8 +35,10 @@ export const updateHotelInputSchema = {
 };
 
 export const updateHotelDescription = `
-Updates an existing hotel booking selected by exact hotel name, 1-based index in trip listing order, or id:<id>.
-Hotels hidden from the trip listing require id:<id>. Ambiguity errors list the matching bookings.
+Updates an existing hotel booking selected by exact hotel name, 1-based index, or id:<id>.
+Count hotels in listing order across the full, unfiltered wanderlog_get_trip view because a day-filtered view
+can omit earlier bookings. Ambiguity and not-found errors list every hotel with its index where available.
+Hotels hidden from the trip listing require a usable id:<id> and have no index.
 Supply at least one edit to the check-in or check-out date, confirmation number, or guest list.
 Only supplied fields change.
 Check-out must be after check-in when both dates are known.

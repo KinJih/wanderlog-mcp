@@ -23,7 +23,7 @@ export const updateTransitInputSchema = {
   transit: z
     .string()
     .describe(
-      "Exact departure or arrival station name or exact route (e.g. 'Taipei -> Banqiao'), ignoring case and extra whitespace. Also accepts a 1-based index in trip listing order (e.g. #2) or id:<id>. A bare number can also match a station name.",
+      "Exact departure or arrival station name or exact route (e.g. 'Taipei -> Banqiao'), ignoring case and extra whitespace. Also accepts a 1-based transit index in the full, unfiltered trip listing (e.g. #2) or id:<id>. A bare number can also match a station name.",
     ),
   carrier: z.string().min(1).optional().describe("New operator name."),
   from: z.string().min(1).optional().describe("New departure station, resolved near the trip."),
@@ -41,8 +41,10 @@ export const updateTransitInputSchema = {
 
 export const updateTransitDescription = `
 Updates an existing ferry, bus, or train leg selected by exact station name, exact route
-(departure -> arrival), 1-based index in trip listing order, or id:<id>. Ambiguity errors list the matching legs
-with their indices. Supply at least one edit to the operator, stations, schedule, or booking
+(departure -> arrival), 1-based index, or id:<id>. Count transit legs in listing order across the full,
+unfiltered wanderlog_get_trip view because a day-filtered view can omit earlier bookings.
+Ambiguity and not-found errors list every transit leg with its index.
+Supply at least one edit to the operator, stations, schedule, or booking
 reference. Only supplied fields change. Use the actual arrival date for overnight trips.
 Check the returned station names against the intended route.
 `.trim();

@@ -108,7 +108,7 @@ and a ryokan in Shinjuku."
 | `wanderlog_edit_journal`              | Edit a journal stop's title, text, or date/time (or the journal summary)                                        |
 | `wanderlog_remove_journal`            | Remove a journal stop by title (with an optional date filter)                                                   |
 
-Hotel and transit edits number each booking type separately in the order shown by `wanderlog_get_trip`. Use `#2` to select the second booking shown for that type. A bare number can also match an exact name. Hotels hidden from the trip listing require `id:<id>`.
+Hotel and transit edits count each booking type separately in listing order across the full, unfiltered trip. Count from the full `wanderlog_get_trip` listing because a day-filtered view can omit earlier bookings. Use `#2` to select the second booking shown for that type. A bare number can also match an exact name. Ambiguity and not-found errors list every booking of that type with its index where available. Hotels hidden from the trip listing require a usable `id:<id>` and have no index.
 
 ### Managing custom lists
 

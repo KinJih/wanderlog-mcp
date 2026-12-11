@@ -61,14 +61,37 @@ it.each([
   expect(resolveBookingRef(trip, ref, kind).block.id).toBe(id);
 });
 
-it("lists ambiguous candidates with their original indices and IDs", () => {
+it("lists all transit bookings with their original indices and IDs when a reference is ambiguous", () => {
   expect(() => resolveBookingRef(trip, "Bay", "transit")).toThrow(
     expect.objectContaining({
       code: "booking_ambiguous",
       message: expect.stringMatching(
-        /Use #<index> or id:<id>\.\n {2}1\. train .*Hill Station -> Bay .*\[id:91\]\n {2}2\. train .*Bay -> Lake .*\[id:90\]$/,
+        /Use #<index> or id:<id>\.\nExisting transit bookings\n {2}1\. train .*"Hill Station" -> "Bay" .*\[id:91\]\n {2}2\. train .*"Bay" -> "Lake" .*\[id:90\]\n {2}3\. .*\[id:92\]\n {2}4\. .*\[id:93\]$/,
       ),
     }),
+  );
+});
+
+it("distinguishes ambiguous routes whose station names contain arrows", () => {
+  const transit = bookingTrip({
+    type: "transit",
+    blocks: [leg(91, "A -> B", "C"), leg(92, "A", "B -> C")],
+  });
+  expect(() => resolveBookingRef(transit, "A -> B -> C", "transit")).toThrow(
+    /"A -> B" -> "C" .*\[id:91\]\n.*"A" -> "B -> C" .*\[id:92\]/,
+  );
+});
+
+it("lists only safe integer IDs and selects only the numeric ID from matching spellings", () => {
+  const stringId = hotel(123, "String ID Inn", "2026-12-14");
+  Reflect.set(stringId, "id", "123");
+  const numericId = hotel(123, "Numeric ID Inn", "2026-12-14");
+  const unsafeId = hotel(Number.MAX_SAFE_INTEGER + 1, "Unsafe ID Inn", "2026-12-14");
+  const hotels = bookingTrip({ type: "hotels", blocks: [stringId, numericId, unsafeId] });
+
+  expect(resolveBookingRef(hotels, "id:123", "hotel").block).toBe(numericId);
+  expect(() => resolveBookingRef(hotels, `id:${unsafeId.id}`, "hotel")).toThrow(
+    /\n {2}1\. hotel String ID Inn .*\[no usable id\]\n {2}2\. hotel Numeric ID Inn .*\[id:123\]\n {2}3\. hotel Unsafe ID Inn .*\[no usable id\]$/,
   );
 });
 
@@ -148,12 +171,12 @@ it("numbers only hotels displayed by get_trip and keeps hidden hotels selectable
   }
   for (const ref of ["#2", "2", "Missing", " "]) {
     expect(() => resolveBookingRef(hotels, ref, "hotel")).toThrow(
-      /Existing hotels\n {2}1\. hotel Pine Inn .*\[id:83\]$/,
+      /Existing hotels\n {2}hotel \(unnamed\) .*\[id:80\]\n {2}hotel \(unnamed\) .*\[id:81\]\n {2}hotel \(unnamed\) .*\[id:82\]\n {2}1\. hotel Pine Inn .*\[id:83\]$/,
     );
   }
   visible.id = unnamed.id;
   expect(() => resolveBookingRef(hotels, "id:80", "hotel")).toThrow(
-    /\n {2}hotel \(unnamed\) .*\[id:80\]\n {2}1\. hotel Pine Inn .*\[id:80\]$/,
+    /matches 2 hotels\.[\s\S]*\n {2}1\. hotel Pine Inn .*\[id:80\]$/,
   );
 });
 

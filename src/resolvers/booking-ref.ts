@@ -49,7 +49,7 @@ function describe(
   const when = [date, date ? time : undefined].filter(Boolean).join(" ");
   const service = [block.type, block.carrier].filter(Boolean).join(" ");
   return {
-    label: `${service} ${departure || "?"} -> ${arrival || "?"} (${when || "date unavailable"})`,
+    label: `${service} ${JSON.stringify(departure || "?")} -> ${JSON.stringify(arrival || "?")} (${when || "date unavailable"})`,
     names: [from, to],
     route: from && to ? { from, to } : undefined,
   };
@@ -77,10 +77,10 @@ function listBookings(trip: TripPlan, kind: BookingKind) {
 function formatBookings(bookings: ReturnType<typeof listBookings>): string {
   return (
     bookings
-      .map(
-        ({ index, label, block }) =>
-          `  ${index === undefined ? "" : `${index}. `}${label} [id:${block.id}]`,
-      )
+      .map(({ index, label, block }) => {
+        const idLabel = Number.isSafeInteger(block.id) ? `[id:${block.id}]` : "[no usable id]";
+        return `  ${index === undefined ? "" : `${index}. `}${label} ${idLabel}`;
+      })
       .join("\n") || "  (none)"
   );
 }
@@ -97,9 +97,10 @@ export function resolveBookingRef(trip: TripPlan, ref: string, kind: BookingKind
   const bookings = listBookings(trip, kind);
   const kindLabel = kind === "transit" ? "transit booking" : "hotel";
   const index = /^(#?)(\d+)$/.exec(trimmed);
-  const id = /^id:(-?\d+)$/i.exec(trimmed);
+  const idRef = /^id:(-?\d+)$/i.exec(trimmed);
+  const id = Number(idRef?.[1]);
   const candidates = bookings.filter((booking) => {
-    if (id) return Number.isSafeInteger(Number(id[1])) && booking.block.id === Number(id[1]);
+    if (idRef) return Number.isSafeInteger(id) && booking.block.id === id;
     if (booking.index === undefined) return false;
     if (index && booking.index === Number(index[2])) return true;
     if (index?.[1] === "#") return false;
@@ -112,7 +113,7 @@ export function resolveBookingRef(trip: TripPlan, ref: string, kind: BookingKind
   if (candidates.length === 1) return candidates[0]!;
   if (candidates.length > 1) {
     throw new WanderlogError(
-      `"${ref}" matches ${candidates.length} ${kindLabel}s. Use #<index> or id:<id>.\n${formatBookings(candidates)}`,
+      `"${ref}" matches ${candidates.length} ${kindLabel}s. Use #<index> or id:<id>.\nExisting ${kindLabel}s\n${formatBookings(bookings)}`,
       "booking_ambiguous",
     );
   }
@@ -121,7 +122,7 @@ export function resolveBookingRef(trip: TripPlan, ref: string, kind: BookingKind
     ? `No ${kindLabel} matches "${ref}" in "${trip.title}".`
     : `Enter a non-blank ${kindLabel} reference.`;
   throw new WanderlogError(
-    `${message}\nExisting ${kindLabel}s\n${formatBookings(bookings.filter((booking) => booking.index !== undefined))}`,
+    `${message}\nExisting ${kindLabel}s\n${formatBookings(bookings)}`,
     "booking_not_found",
   );
 }
