@@ -11,20 +11,23 @@ function makeFakeContext(trip: TripPlan): {
   submittedOps: Json0Op[][];
 } {
   const submittedOps: Json0Op[][] = [];
+  const entry = { snapshot: structuredClone(trip), version: 1 };
+  const client = {
+    isSubscribed: true,
+    version: 1,
+    async submit(ops: Json0Op[]) {
+      submittedOps.push(ops);
+      this.version++;
+    },
+  };
   const ctx = {
     userId: 3656632,
-    pool: {
-      get: () => ({
-        isSubscribed: true,
-        version: 1,
-        async submit(ops: Json0Op[]) {
-          submittedOps.push(ops);
-        },
-      }),
-    },
+    pool: { get: () => client },
     tripCache: {
-      getEntry: async () => ({ snapshot: structuredClone(trip) }),
-      applyLocalOp: () => {},
+      getEntry: async () => entry,
+      applyLocalOp: (_key: string, _ops: Json0Op[], version: number) => {
+        entry.version = version;
+      },
       invalidate: () => {},
     },
   } as unknown as AppContext;

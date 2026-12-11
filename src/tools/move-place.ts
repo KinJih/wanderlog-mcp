@@ -71,8 +71,6 @@ destination; omitted means last.
 
 type Args = z.infer<typeof movePlaceInputSchema>;
 
-type MoveOutcome = { placeName: string; sourceLabel: string; position: number; moved: boolean };
-
 function describeCandidates(candidates: ReturnType<typeof resolvePlaceRef>): string {
   if (candidates.kind !== "ambiguous") return "";
   return candidates.candidates
@@ -151,8 +149,7 @@ export async function movePlace(
       // indices left by earlier ones, then submitted together as one atomic change.
       let working = trip;
       const ops: Json0Op[] = [];
-      const outcomes: MoveOutcome[] = [];
-      blocks.forEach((block, i) => {
+      const outcomes = blocks.map((block, i) => {
         const source = findBlockById(working, block.id)!;
         const targetIndex = working.itinerary.sections.findIndex(
           (section) => section.id === target.section.id,
@@ -165,16 +162,14 @@ export async function movePlace(
         validatePosition(position, maxPosition, "Destination position");
 
         const outcome = {
-          placeName: block.place.name,
+          block,
           sourceLabel: describeSection(source.section),
-          position,
         };
         const currentPlacePosition = source.section.blocks
           .slice(0, source.blockIndex + 1)
           .filter(isPlaceBlock).length;
         if (sameSection && currentPlacePosition === position) {
-          outcomes.push({ ...outcome, moved: false });
-          return;
+          return { ...outcome, moved: false };
         }
 
         const remainingBlocks = sameSection
@@ -199,12 +194,12 @@ export async function movePlace(
             ];
         working = applyOp(working, step);
         ops.push(...step);
-        outcomes.push({ ...outcome, moved: true });
+        return { ...outcome, moved: true };
       });
 
       if (ops.length > 0) await submit(ops);
 
-      for (const block of blocks) {
+      const verifiedOutcomes = outcomes.map(({ block, sourceLabel, moved }) => {
         const current = findBlockById(entry.snapshot, block.id);
         if (
           !current ||
@@ -216,9 +211,13 @@ export async function movePlace(
             "stale_target",
           );
         }
-      }
+        const position = current.section.blocks
+          .slice(0, current.blockIndex + 1)
+          .filter(isPlaceBlock).length;
+        return { placeName: block.place.name, sourceLabel, position, moved };
+      });
 
-      return { outcomes, targetLabel: target.label, tripTitle: trip.title };
+      return { outcomes: verifiedOutcomes, targetLabel: target.label, tripTitle: trip.title };
     });
 
     const { outcomes, targetLabel, tripTitle } = result;

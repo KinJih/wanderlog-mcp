@@ -19,14 +19,17 @@ function tripWithNamedSectionChecklist(): TripPlan {
 
 function makeContext(trip = checklistTrip) {
   const entry = { snapshot: structuredClone(trip), version: 1, geos: [] };
-  const submit = vi.fn(async (_ops: Json0Op[]) => {});
+  const submit = vi.fn(async (_ops: Json0Op[]) => {
+    client.version++;
+  });
+  const client = { isSubscribed: true, version: 1, submit };
   const applyLocalOp = vi.fn((_key: string, ops: Json0Op[], version: number) => {
     entry.snapshot = applyOp(entry.snapshot, ops);
     entry.version = version;
   });
   const invalidate = vi.fn();
   const ctx = {
-    pool: { get: () => ({ isSubscribed: true, version: 2, submit }) },
+    pool: { get: () => client },
     tripCache: { getEntry: async () => entry, applyLocalOp, invalidate },
   } as unknown as AppContext;
   return { ctx, entry, submit, applyLocalOp, invalidate };

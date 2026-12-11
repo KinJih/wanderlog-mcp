@@ -67,42 +67,64 @@ export class TripCache {
     const { geos } = await this.rest.getTripWithResources(tripKey);
 
     const client = this.pool.get(tripKey);
+    let entry: CacheEntry | undefined;
+    const pendingOps: Array<{ ops: Json0Op[]; version: number }> = [];
+    const remoteOpListener = (ops: Json0Op[], version: number) => {
+      if (!entry) {
+        pendingOps.push({ ops, version });
+        return;
+      }
+      if (this.entries.get(tripKey) !== entry || version <= entry.version) return;
+      if (version !== entry.version + 1) {
+        // The missing version may belong to our still-pending write.
+        this.deleteEntry(tripKey, { waitForPendingSubmits: true });
+        return;
+      }
+      try {
+        if (ops.length > 0) entry.snapshot = applyOp(entry.snapshot, ops);
+        entry.version = version;
+      } catch {
+        this.deleteEntry(tripKey);
+      }
+    };
+    const closedListener = () => {
+      if (this.entries.get(tripKey)?.client === client) {
+        // Retiring the client suppresses background resubscription, which
+        // could otherwise refresh the client without refreshing this cache.
+        this.deleteEntry(tripKey);
+      }
+    };
+
+    client.on("remoteOp", remoteOpListener);
+    client.on("closed", closedListener);
     try {
-      const snapshot = await client.subscribe();
-
-      const remoteOpListener = (ops: Json0Op[], version: number) => {
-        const current = this.entries.get(tripKey);
-        if (!current || current.client !== client) return;
-        try {
-          current.snapshot = applyOp(current.snapshot, ops);
-          current.version = version;
-        } catch {
-          this.deleteEntry(tripKey);
-        }
-      };
-      const closedListener = () => {
-        if (this.entries.get(tripKey)?.client === client) {
-          // Retiring the client suppresses background resubscription, which
-          // could otherwise refresh the client without refreshing this cache.
-          this.deleteEntry(tripKey);
-        }
-      };
-
-      client.on("remoteOp", remoteOpListener);
-      client.on("closed", closedListener);
+      let snapshot = await client.subscribe();
 
       if (!client.isSubscribed) {
-        client.off("remoteOp", remoteOpListener);
-        client.off("closed", closedListener);
         throw new WanderlogError(
           `Trip ${tripKey} subscription closed before it could be cached`,
           "ws_closed",
         );
       }
 
-      const entry: CacheEntry = {
+      let version = client.snapshotVersion;
+      pendingOps.sort((left, right) => left.version - right.version);
+      for (const pending of pendingOps) {
+        if (pending.version <= version) continue;
+        if (pending.version !== version + 1) {
+          throw new WanderlogError(
+            `Trip ${tripKey} subscription missed an update at version ${version + 1}`,
+            "version_gap",
+          );
+        }
+        if (pending.ops.length > 0) snapshot = applyOp(snapshot, pending.ops);
+        version = pending.version;
+      }
+      pendingOps.length = 0;
+
+      entry = {
         snapshot,
-        version: client.version,
+        version,
         geos,
         client,
         remoteOpListener,
@@ -111,6 +133,8 @@ export class TripCache {
       this.entries.set(tripKey, entry);
       return entry;
     } catch (err) {
+      client.off("remoteOp", remoteOpListener);
+      client.off("closed", closedListener);
       this.pool.evict(tripKey, client);
       throw err;
     }
@@ -127,16 +151,17 @@ export class TripCache {
     entry.version = newVersion;
   }
 
-  private deleteEntry(tripKey: string): void {
+  private deleteEntry(tripKey: string, options?: { waitForPendingSubmits?: boolean }): void {
     const entry = this.entries.get(tripKey);
     if (!entry) return;
     entry.client.off("remoteOp", entry.remoteOpListener);
     entry.client.off("closed", entry.closedListener);
     this.entries.delete(tripKey);
-    this.pool.evict(tripKey, entry.client);
+    this.pool.evict(tripKey, entry.client, options);
   }
 
-  invalidate(tripKey: string): void {
+  invalidate(tripKey: string, expectedClient?: ShareDBClient): void {
+    if (expectedClient && this.entries.get(tripKey)?.client !== expectedClient) return;
     this.deleteEntry(tripKey);
   }
 

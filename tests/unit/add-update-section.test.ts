@@ -18,17 +18,17 @@ function makeFakeContext(trip: TripPlan): {
 } {
   const submittedOps: Json0Op[][] = [];
   const entry = { snapshot: structuredClone(trip), version: 1, geos: [] };
+  const client = {
+    isSubscribed: true,
+    version: 1,
+    async submit(ops: Json0Op[]) {
+      submittedOps.push(ops);
+      this.version++;
+    },
+  };
   const ctx = {
     userId: 3656632,
-    pool: {
-      get: () => ({
-        isSubscribed: true,
-        version: 1,
-        async submit(ops: Json0Op[]) {
-          submittedOps.push(ops);
-        },
-      }),
-    },
+    pool: { get: () => client },
     tripCache: {
       getEntry: async () => entry,
       applyLocalOp: (_key: string, ops: Json0Op[], version: number) => {

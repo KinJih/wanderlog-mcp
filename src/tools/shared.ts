@@ -48,8 +48,8 @@ async function withSubmitLock<T>(tripKey: string, fn: () => Promise<T>): Promise
  *
  * Rules:
  * - Per-trip mutex: concurrent calls on the same trip serialize automatically.
- * - Each successful batch is applied to the stable entry before `submit` returns.
- * - Ambiguous submit failures and local apply failures invalidate the cache.
+ * - The callback sees the live cache entry, including after a refetch.
+ * - Ambiguous submit failures and cache update failures invalidate the cache.
  * - Confirmed server rejections and callback errors leave the cache intact.
  */
 export async function submitOp<T>(
@@ -58,9 +58,13 @@ export async function submitOp<T>(
   mutate: (entry: CacheEntry, submit: (ops: Json0Op[]) => Promise<void>) => Promise<T> | T,
 ): Promise<T> {
   return withSubmitLock(tripKey, async () => {
-    const entry = await ctx.tripCache.getEntry(tripKey);
-    const client = ctx.pool.get(tripKey);
+    let currentEntry = await ctx.tripCache.getEntry(tripKey);
+    const entry = new Proxy(currentEntry, {
+      get: (_initialEntry, property) => Reflect.get(currentEntry, property),
+    });
+    let client = ctx.pool.get(tripKey);
     const submit = async (ops: Json0Op[]): Promise<void> => {
+      const submittedVersion = client.version;
       try {
         if (!client.isSubscribed) {
           throw new WanderlogError(`Trip ${tripKey} is not subscribed`, "not_subscribed");
@@ -73,11 +77,33 @@ export async function submitOp<T>(
         throw err;
       }
 
+      if (
+        client.isSubscribed &&
+        currentEntry.version === submittedVersion &&
+        client.version === submittedVersion + 1
+      ) {
+        try {
+          ctx.tripCache.applyLocalOp(tripKey, ops, client.version);
+        } catch (err) {
+          ctx.tripCache.invalidate(tripKey);
+          throw err;
+        }
+        return;
+      }
+
+      // The server may have transformed our op. Refetch so callers can
+      // verify the accepted write against the authoritative snapshot.
+      ctx.tripCache.invalidate(tripKey, client);
       try {
-        ctx.tripCache.applyLocalOp(tripKey, ops, client.version);
-      } catch (err) {
+        currentEntry = await ctx.tripCache.getEntry(tripKey);
+        client = currentEntry.client;
+      } catch {
         ctx.tripCache.invalidate(tripKey);
-        throw err;
+        throw new WanderlogError(
+          "Wanderlog saved the write, but the updated trip could not be verified.",
+          "write_saved_unverified",
+          "Re-read the trip with wanderlog_get_trip before retrying to avoid a duplicate write.",
+        );
       }
     };
 

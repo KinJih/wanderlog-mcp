@@ -12,17 +12,17 @@ function makeFakeContext(trip: TripPlan): {
 } {
   const submittedOps: Json0Op[][] = [];
   const entry = { snapshot: structuredClone(trip), version: 1, geos: [] };
+  const client = {
+    isSubscribed: true,
+    version: 1,
+    async submit(ops: Json0Op[]) {
+      submittedOps.push(ops);
+      this.version++;
+    },
+  };
   const ctx = {
     userId: 3656632,
-    pool: {
-      get: () => ({
-        isSubscribed: true,
-        version: 1,
-        async submit(ops: Json0Op[]) {
-          submittedOps.push(ops);
-        },
-      }),
-    },
+    pool: { get: () => client },
     tripCache: {
       getEntry: async () => entry,
       applyLocalOp: (_key: string, ops: Json0Op[], version: number) => {
@@ -100,17 +100,12 @@ describe("addNote section targeting", () => {
 
   it("cannot leave a blank note when a follow-up submit would fail", async () => {
     const { ctx, submittedOps } = makeFakeContext(checklistTrip);
-    const client = (
-      ctx.pool as unknown as { get: () => { submit: (ops: Json0Op[]) => Promise<void> } }
-    ).get();
-    const submitOnce = client.submit;
-    (ctx.pool as unknown as { get: () => unknown }).get = () => ({
-      ...client,
-      async submit(ops: Json0Op[]) {
-        if (submittedOps.length > 0) throw new WanderlogError("WebSocket closed", "ws_closed");
-        await submitOnce(ops);
-      },
-    });
+    const client = ctx.pool.get("T");
+    const submitOnce = client.submit.bind(client);
+    client.submit = async (ops) => {
+      if (submittedOps.length > 0) throw new WanderlogError("WebSocket closed", "ws_closed");
+      await submitOnce(ops);
+    };
 
     const result = await addNote(ctx, { trip_key: "T", text: "Bring cash", day: "day 1" });
 

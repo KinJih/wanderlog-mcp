@@ -1,6 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ws from "ws";
-import { ShareDBClient, WS_TIMEOUT_MS } from "../../src/transport/sharedb.ts";
+import { TripCache } from "../../src/cache/trip-cache.ts";
+import type { AppContext } from "../../src/context.ts";
+import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
+import { addHotel } from "../../src/tools/add-hotel.ts";
+import { annotatePlace } from "../../src/tools/annotate-place.ts";
+import { moveBlock } from "../../src/tools/move-block.ts";
+import { movePlace } from "../../src/tools/move-place.ts";
+import { reorderPlaces } from "../../src/tools/reorder-places.ts";
+import { submitOp } from "../../src/tools/shared.ts";
+import { ShareDBClient, ShareDBPool, WS_TIMEOUT_MS } from "../../src/transport/sharedb.ts";
+import { isPlaceBlock } from "../../src/types.ts";
+import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
 
 vi.mock("ws", async () => {
   const { EventEmitter } = await import("node:events");
@@ -112,6 +123,58 @@ describe("ShareDBClient connection lifecycle", () => {
 
     socket.receive(HS);
     await expect(connected).resolves.toBeUndefined();
+    client.close();
+  });
+
+  it("rejects a pre-handshake close and allows an explicit retry", async () => {
+    const client = new ShareDBClient(config, "tripA");
+    const first = client.connect();
+    const firstSocket = latestSocket();
+    firstSocket.terminate();
+    await expect(first).rejects.toMatchObject({ code: "ws_closed" });
+    expect(vi.getTimerCount()).toBe(0);
+
+    const second = client.connect();
+    expect(latestSocket()).not.toBe(firstSocket);
+    completeHandshake(latestSocket());
+    await expect(second).resolves.toBeUndefined();
+    client.close();
+  });
+
+  it.each([
+    [
+      { code: 4001, message: "Too many requests" },
+      { code: "rate_limited", message: "Wanderlog rejected the request (4001): Too many requests" },
+    ],
+    [
+      { a: "hs", error: { message: "Handshake rejected" } },
+      { code: "ws_error", message: "Handshake rejected" },
+    ],
+  ])("surfaces a rejection frame sent in place of the handshake ack", async (frame, error) => {
+    const client = new ShareDBClient(config, "tripA");
+    const connected = client.connect();
+    const socket = latestSocket();
+    socket.open();
+    socket.receive(INIT);
+    expect(socket.sentActions()).toEqual(["hs"]);
+    socket.receive(frame);
+
+    await expect(connected).rejects.toMatchObject(error);
+    expect(vi.getTimerCount()).toBe(0);
+    client.close();
+  });
+
+  it("schedules reconnect when an established socket drops", async () => {
+    const client = new ShareDBClient(config, "tripA");
+    const connected = client.connect();
+    completeHandshake(latestSocket());
+    await connected;
+
+    const closed = vi.fn();
+    client.on("closed", closed);
+    latestSocket().terminate();
+    expect(closed).toHaveBeenCalledWith(1006);
+    expect(vi.getTimerCount()).toBe(1);
     client.close();
   });
 
@@ -241,5 +304,277 @@ describe("ShareDBClient connection lifecycle", () => {
     socket.receive(SUBSCRIBE_ACK);
     await expect(Promise.all([a, b])).resolves.toEqual([{ title: "t" }, { title: "t" }]);
     client.close();
+  });
+});
+
+describe("writes and remote ops through the live trip cache", () => {
+  const remoteFrame = { a: "op", c: "TripPlans", d: "tripA", src: "collaborator" };
+  const insertTitle = (index: number, si: string): Json0Op => ({ p: ["title", index], si });
+  const setTitle = (oi: string): Json0Op => ({ p: ["title"], oi });
+  const alpha = queenstownTrip.itinerary.sections[1]!.blocks.filter(isPlaceBlock)[0]!;
+  let ctx: AppContext;
+  let pool: ShareDBPool;
+  let tripCache: TripCache;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeWebSocket.instances = [];
+    pool = new ShareDBPool({ ...config, cookieHeader: "connect.sid=test" });
+    const rest = {
+      getTripWithResources: vi.fn(async () => ({ geos: [] })),
+      searchPlacesAutocomplete: async () => [{ place_id: "beta" }],
+      getPlaceDetails: async () => ({ ...alpha.place, name: "Beta", place_id: "beta" }),
+      getPlacePhotos: async () => [],
+    } as unknown as AppContext["rest"];
+    tripCache = new TripCache(rest, pool);
+    ctx = { config, pool, tripCache, rest, userId: 1, authenticated: true };
+  });
+
+  afterEach(() => {
+    pool.closeAll();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  async function openSubscription() {
+    await flush();
+    const socket = latestSocket();
+    completeHandshake(socket);
+    await flush();
+    expect(socket.sentActions()).toEqual(["hs", "s"]);
+    return socket;
+  }
+
+  function subscribed(socket: FakeSocket, data: object = { title: "t" }, v = 7) {
+    socket.receive({ ...SUBSCRIBE_ACK, data: { v, data } });
+  }
+
+  async function loadTrip(data?: object, v?: number) {
+    const read = tripCache.getEntry("tripA");
+    const socket = await openSubscription();
+    subscribed(socket, data, v);
+    return { socket, entry: await read };
+  }
+
+  function remote(socket: FakeSocket, v: number, op: Json0Op[], seq?: unknown) {
+    socket.receive({ ...remoteFrame, v, op, seq });
+  }
+
+  function ackWrite(socket: FakeSocket, v: number, op?: Json0Op[]) {
+    const write = socket.sent.at(-1)!;
+    expect(write.a).toBe("op");
+    socket.receive({ ...remoteFrame, src: "sess", seq: write.seq, v, op });
+  }
+
+  it.each(["before", "after"] as const)(
+    "edits the added hotel after a collaborator prepend is delivered %s the write ack",
+    async (delivery) => {
+      const trip = structuredClone(queenstownTrip);
+      const { socket, entry } = await loadTrip(trip);
+      const replay = vi.spyOn(tripCache, "applyLocalOp");
+      const blocksPath = ["itinerary", "sections", 1, "blocks"];
+      const adding = addHotel(ctx, {
+        trip_key: "tripA",
+        hotel: "Beta",
+        check_in: "2026-05-03",
+        check_out: "2026-05-04",
+      });
+      await flush();
+      const write = socket.sent.at(-1)!;
+      expect(write).toMatchObject({ a: "op", v: 7, op: [{ p: [...blocksPath, 1] }] });
+      const insert = (write.op as Json0Op[])[0]!;
+      const prepend = [{ p: [...blocksPath, 0], li: { ...alpha, id: 42 } }];
+      const transformed = [{ ...insert, p: [...blocksPath, 2] }];
+      if (delivery === "before") {
+        remote(socket, 7, prepend, write.seq);
+        expect(entry.version).toBe(8);
+      }
+      ackWrite(socket, 8, transformed);
+      const replacement = await openSubscription();
+      expect(replacement).not.toBe(socket);
+      if (delivery === "after") remote(socket, 7, prepend, write.seq);
+
+      const saved = applyOp(trip, [...prepend, ...transformed]);
+      subscribed(replacement, saved, 9);
+      expect((await adding).isError).toBeUndefined();
+      expect(replay).not.toHaveBeenCalled();
+
+      const editing = annotatePlace(ctx, { trip_key: "tripA", place: "Beta", start_time: "09:00" });
+      await flush();
+      const edit = replacement.sent.at(-1)!;
+      expect(edit).toMatchObject({ v: 9, op: [{ p: [...blocksPath, 2, "startTime"] }] });
+      ackWrite(replacement, 9);
+      expect((await editing).isError).toBeUndefined();
+      const updated = await tripCache.getEntry("tripA");
+      const hotels = updated.snapshot.itinerary.sections[1]!.blocks.filter(isPlaceBlock);
+      expect(hotels.map(({ id }) => id)).toEqual([42, alpha.id, (insert.li as { id: number }).id]);
+      expect(hotels[2]).toMatchObject({ place: { name: "Beta" }, startTime: "09:00" });
+      expect(updated.version).toBe(10);
+    },
+  );
+
+  it("reconciles buffered ops with the snapshot before writing and then applies a live op", async () => {
+    const writing = submitOp(ctx, "tripA", async (entry, submit) => {
+      expect(entry.version).toBe(11);
+      expect(entry.client.version).toBe(11);
+      await submit([insertTitle(entry.snapshot.title.length, "!")]);
+      return entry.snapshot.title;
+    });
+    const socket = await openSubscription();
+    remote(socket, 9, [insertTitle(2, "2")]);
+    remote(socket, 7, [insertTitle(0, "t")]);
+    remote(socket, 10, []);
+    subscribed(socket, { title: "t" }, 8);
+    remote(socket, 8, [insertTitle(1, "1")]);
+    await flush();
+    expect(socket.sent.at(-1)).toMatchObject({ v: 11, op: [insertTitle(3, "!")] });
+    ackWrite(socket, 11);
+    expect(await writing).toBe("t12!");
+
+    remote(socket, 12, []);
+    remote(socket, 13, [insertTitle(4, "?")]);
+    const live = await tripCache.getEntry("tripA");
+    expect(live.snapshot.title).toBe("t12!?");
+    expect(live.version).toBe(14);
+    expect(live.client.version).toBe(14);
+    expect(latestSocket()).toBe(socket);
+  });
+
+  it.each(["buffered", "live"] as const)(
+    "refetches after a gap in %s remote ops",
+    async (delivery) => {
+      const read = tripCache.getEntry("tripA");
+      const socket = await openSubscription();
+      const client = pool.get("tripA");
+      if (delivery === "buffered") {
+        const rejected = expect(read).rejects.toMatchObject({ code: "version_gap" });
+        remote(socket, 8, [insertTitle(2, "2")]);
+        subscribed(socket);
+        await rejected;
+      } else {
+        subscribed(socket);
+        const entry = await read;
+        remote(socket, 8, [insertTitle(2, "2")]);
+        expect(entry).toMatchObject({ snapshot: { title: "t" }, version: 7 });
+      }
+      remote(socket, 7, [insertTitle(1, "1")]);
+      expect(pool.has("tripA")).toBe(false);
+      expect(client.isSubscribed).toBe(false);
+      expect(client.listenerCount("remoteOp")).toBe(0);
+      expect(client.listenerCount("closed")).toBe(0);
+
+      const replacement = await loadTrip({ title: "t12" }, 9);
+      expect(replacement.socket).not.toBe(socket);
+      remote(replacement.socket, 8, [insertTitle(2, "2")]);
+      expect(await tripCache.getEntry("tripA")).toBe(replacement.entry);
+      expect(replacement.entry).toMatchObject({ snapshot: { title: "t12" }, version: 9 });
+    },
+  );
+
+  it("refreshes a concurrent read when a collaborator frame arrives before our earlier ack", async () => {
+    const { socket, entry } = await loadTrip();
+    const writing = submitOp(ctx, "tripA", async (locked, submit) => {
+      await submit([insertTitle(1, "1")]);
+      return locked.snapshot.title;
+    });
+    const assertion = expect(writing).resolves.toBe("t12");
+    await flush();
+    expect(socket.sent.at(-1)).toMatchObject({ v: 7, op: [insertTitle(1, "1")] });
+    remote(socket, 8, [insertTitle(2, "2")]);
+    expect(entry.client.isSubscribed).toBe(true);
+
+    const replacement = await loadTrip({ title: "t12" }, 9);
+    ackWrite(socket, 7);
+    await assertion;
+    expect(entry.client.version).toBe(9);
+    expect(entry.client.isSubscribed).toBe(false);
+    expect(await tripCache.getEntry("tripA")).toBe(replacement.entry);
+  });
+
+  it.each(["reorder places", "move place", "move block"] as const)(
+    "verifies the saved block by ID after refetch for %s",
+    async (tool) => {
+      const trip = structuredClone(queenstownTrip);
+      const section = trip.itinerary.sections[2]!;
+      section.blocks.push({ id: 1, type: "place", place: { name: "Museum", place_id: "museum" } });
+      const { socket } = await loadTrip(trip);
+      const args = { trip_key: "tripA", place_ref: "Queenstown Gardens", position: 2 };
+      const mutation =
+        tool === "reorder places"
+          ? reorderPlaces(ctx, { ...args, section: section.heading })
+          : tool === "move place"
+            ? movePlace(ctx, { ...args, target_section: section.heading })
+            : moveBlock(ctx, { trip_key: args.trip_key, block: args.place_ref, after: "Museum" });
+      await flush();
+      const move = { p: ["itinerary", "sections", 2, "blocks", 0], lm: 1 };
+      expect(socket.sent.at(-1)).toMatchObject({ v: 7, op: [move] });
+
+      const saved = applyOp(trip, [move]);
+      const blocks = saved.itinerary.sections[2]!.blocks;
+      blocks.unshift({ id: 2, type: "note", text: { ops: [{ insert: "Collaborator note" }] } });
+      if (tool === "move place") {
+        blocks.unshift({
+          id: 3,
+          type: "place",
+          place: { name: "Collaborator place", place_id: "collaborator-place" },
+        });
+      }
+      saved.itinerary.sections.unshift({ ...section, id: 4, blocks: [] });
+      ackWrite(socket, 8);
+      subscribed(await openSubscription(), saved, 9);
+      const result = await mutation;
+      expect(result.isError).toBeUndefined();
+      expect(result.content[0]!.text).toContain(
+        tool === "reorder places" ? "position 2" : "position 3",
+      );
+    },
+  );
+
+  it("prepares the second batch from the live replacement entry", async () => {
+    const { socket, entry: original } = await loadTrip();
+    const betweenBatches = Promise.withResolvers<void>();
+    const writing = submitOp(ctx, "tripA", async (entry, submit) => {
+      await submit([setTitle("First batch")]);
+      await betweenBatches.promise;
+      expect(entry.version).toBe(10);
+      expect(entry.client).toBe(pool.get("tripA"));
+      expect(entry.client).not.toBe(original.client);
+      expect(entry.geos).not.toBe(original.geos);
+      await submit([insertTitle(entry.snapshot.title.length, "!")]);
+      return entry.snapshot.title;
+    });
+    const assertion = expect(writing).resolves.toBe("Collaborator edit!");
+    await flush();
+    ackWrite(socket, 8);
+    const replacement = await openSubscription();
+    subscribed(replacement, { title: "First batch" }, 9);
+    await flush();
+    remote(replacement, 9, [setTitle("Collaborator edit")]);
+    betweenBatches.resolve();
+    await flush();
+    expect(replacement.sent.at(-1)).toMatchObject({ v: 10 });
+    ackWrite(replacement, 10);
+    await assertion;
+  });
+
+  it("reports a saved write and evicts the failed replacement subscription", async () => {
+    const { socket } = await loadTrip();
+    const writing = submitOp(ctx, "tripA", (_entry, submit) => submit([setTitle("Saved title")]));
+    const assertion = expect(writing).rejects.toMatchObject({
+      code: "write_saved_unverified",
+      message: expect.stringContaining("saved the write"),
+      hint: expect.stringContaining("wanderlog_get_trip before retrying"),
+    });
+    await flush();
+    ackWrite(socket, 7);
+    socket.terminate();
+    const replacement = await openSubscription();
+    replacement.receive({ error: "Refetch failed" });
+    await assertion;
+
+    expect(pool.has("tripA")).toBe(false);
+    const { entry } = await loadTrip({ title: "Saved title" }, 8);
+    expect(entry.snapshot.title).toBe("Saved title");
+    expect(socket.sentActions()).toEqual(["hs", "s", "op"]);
   });
 });

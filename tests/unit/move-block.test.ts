@@ -106,9 +106,10 @@ function makeFakeContext(
     pool: { get: () => client },
     tripCache: {
       getEntry: async () => entry,
-      applyLocalOp: (_tripKey: string, ops: Json0Op[]) => {
+      applyLocalOp: (_tripKey: string, ops: Json0Op[], version: number) => {
         if (options.applyLocally !== false) {
           entry.snapshot = applyOp(entry.snapshot, ops);
+          entry.version = version;
         }
       },
       invalidate: () => {

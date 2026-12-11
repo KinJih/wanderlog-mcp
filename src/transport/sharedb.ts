@@ -66,12 +66,14 @@ export class ShareDBClient extends EventEmitter {
   private reconnectAttempts = 0;
   private seqCounter = 0;
   private snapshot?: TripPlan;
+  private _snapshotVersion = 0;
   private _version = 0;
   private subscribed = false;
   private subscribePending?: {
-    resolve: (ack: SubscribeAckFrame) => void;
+    resolve: (snapshot: TripPlan) => void;
     reject: (err: Error) => void;
     timer: NodeJS.Timeout;
+    remoteVersion: number;
   };
   private readonly pendingOps = new Map<
     number,
@@ -98,6 +100,11 @@ export class ShareDBClient extends EventEmitter {
 
   get currentSnapshot(): TripPlan | undefined {
     return this.snapshot;
+  }
+
+  /** The version of the subscription snapshot, before any subsequent ops. */
+  get snapshotVersion(): number {
+    return this._snapshotVersion;
   }
 
   get isSubscribed(): boolean {
@@ -302,7 +309,17 @@ export class ShareDBClient extends EventEmitter {
       if (pending) {
         this.subscribePending = undefined;
         clearTimeout(pending.timer);
-        pending.resolve(frame as SubscribeAckFrame);
+        if (!frame.data) {
+          pending.reject(new WanderlogError("Subscribe ack missing snapshot", "subscribe_failed"));
+          return;
+        }
+        // Remote ops can arrive before the snapshot. Keep its version
+        // separate from the version reached by those ops.
+        this.snapshot = frame.data.data;
+        this._snapshotVersion = frame.data.v;
+        this._version = Math.max(this._snapshotVersion, pending.remoteVersion);
+        this.subscribed = true;
+        pending.resolve(this.snapshot);
       }
       return;
     }
@@ -313,6 +330,8 @@ export class ShareDBClient extends EventEmitter {
   }
 
   private handleOpFrame(frame: OpFrame): void {
+    if (this.subscribed && frame.v < this._snapshotVersion) return;
+
     const isOurAck =
       frame.src === this.sessionId && frame.seq !== undefined && this.pendingOps.has(frame.seq);
 
@@ -320,14 +339,24 @@ export class ShareDBClient extends EventEmitter {
       const pending = this.pendingOps.get(frame.seq!)!;
       this.pendingOps.delete(frame.seq!);
       clearTimeout(pending.timer);
-      this._version = frame.v + 1;
+      this._version = Math.max(this._version, frame.v + 1);
       pending.resolve();
       return;
     }
 
-    if (frame.op && frame.op.length > 0) {
-      this._version = frame.v + 1;
-      this.emit("remoteOp", frame.op, this._version);
+    if (frame.op) {
+      const version = frame.v + 1;
+      if (this.subscribePending) {
+        this.subscribePending.remoteVersion = Math.max(
+          this.subscribePending.remoteVersion,
+          version,
+        );
+      } else if (this.subscribed) {
+        this._version = Math.max(this._version, version);
+      } else {
+        return;
+      }
+      this.emit("remoteOp", frame.op, version);
     }
   }
 
@@ -411,14 +440,14 @@ export class ShareDBClient extends EventEmitter {
 
     if (this.subscribed && this.snapshot) return this.snapshot;
 
-    const ack = await new Promise<SubscribeAckFrame>((resolve, reject) => {
+    return new Promise<TripPlan>((resolve, reject) => {
       const timer = setTimeout(() => {
         if (this.subscribePending === pending) {
           this.subscribePending = undefined;
           reject(new WanderlogError("Subscribe timeout", "subscribe_timeout"));
         }
       }, this.timeoutMs);
-      const pending = { resolve, reject, timer };
+      const pending = { resolve, reject, timer, remoteVersion: 0 };
       this.subscribePending = pending;
       try {
         this.send({ a: "s", c: "TripPlans", d: this.tripKey });
@@ -428,25 +457,16 @@ export class ShareDBClient extends EventEmitter {
         reject(err);
       }
     });
-
-    if (!ack.data) {
-      throw new WanderlogError("Subscribe ack missing snapshot", "subscribe_failed");
-    }
-
-    this.snapshot = ack.data.data;
-    this._version = ack.data.v;
-    this.subscribed = true;
-    return this.snapshot;
   }
 
   /**
    * Submit a JSON0 op array to the server. Resolves when the server acks.
    * Throws if not subscribed, if the WebSocket is closed, or on ack timeout.
    *
-   * On successful ack, the local version is bumped to `frame.v + 1`.
+   * On successful ack, the local version advances to at least `frame.v + 1`.
    */
   async submit(ops: Json0Op[]): Promise<void> {
-    if (!this.subscribed) {
+    if (!this.subscribed || this.closedByUser) {
       throw new WanderlogError("Cannot submit op before subscribing to the trip", "not_subscribed");
     }
     if (ops.length === 0) {
@@ -483,16 +503,19 @@ export class ShareDBClient extends EventEmitter {
         clearTimeout(timer);
         reject(err);
       }
+    }).finally(() => {
+      if (this.closedByUser && this.subscribed && this.pendingOps.size === 0) this.close();
     });
   }
 
-  close(): void {
+  close(options?: { waitForPendingSubmits?: boolean }): void {
     this.closedByUser = true;
-    this.subscribed = false;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = undefined;
     }
+    if (options?.waitForPendingSubmits && this.pendingOps.size > 0) return;
+    this.subscribed = false;
     this.failAllPending(new WanderlogError("Client closed", "ws_closed"));
     this.ws?.close();
   }
@@ -521,12 +544,16 @@ export class ShareDBPool {
     return this.clients.has(tripKey);
   }
 
-  evict(tripKey: string, expectedClient?: ShareDBClient): boolean {
+  evict(
+    tripKey: string,
+    expectedClient?: ShareDBClient,
+    options?: { waitForPendingSubmits?: boolean },
+  ): boolean {
     const client = this.clients.get(tripKey);
     if (!client || (expectedClient && client !== expectedClient)) return false;
 
     this.clients.delete(tripKey);
-    client.close();
+    client.close(options);
     return true;
   }
 

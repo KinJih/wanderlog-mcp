@@ -78,7 +78,9 @@ export async function reorderPlaces(
         await submit(ops);
       }
 
-      const reordered = entry.snapshot.itinerary.sections[target.index];
+      const reordered = entry.snapshot.itinerary.sections.find(
+        (section) => section.id === target.section.id,
+      );
       const placeIds = reordered?.blocks.filter(isPlaceBlock).map((block) => block.id) ?? [];
       if (placeIds[args.position - 1] !== match.block.id) {
         throw new WanderlogError(
