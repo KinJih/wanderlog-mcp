@@ -130,6 +130,11 @@ import {
 } from "./tools/reorder-sections.js";
 import { addTransit, addTransitDescription, addTransitInputSchema } from "./tools/add-transit.js";
 import {
+  updateTransit,
+  updateTransitDescription,
+  updateTransitInputSchema,
+} from "./tools/update-transit.js";
+import {
   addCarRental,
   addCarRentalDescription,
   addCarRentalInputSchema,
@@ -714,6 +719,18 @@ export function buildServer(ctx: AppContext): McpServer {
       inputSchema: addTransitInputSchema,
     },
     requireAuth(ctx, async (args) => addTransit(ctx, args as Parameters<typeof addTransit>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_update_transit",
+    {
+      title: "Update a ferry, bus, or train leg",
+      description: updateTransitDescription,
+      inputSchema: updateTransitInputSchema,
+    },
+    requireAuth(ctx, async (args) =>
+      updateTransit(ctx, args as Parameters<typeof updateTransit>[1]),
+    ),
   );
 
   server.registerTool(

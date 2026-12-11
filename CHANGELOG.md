@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format follows
 
 - `wanderlog_add_hotel` accepts an optional `confirmation_number` and preserves leading zeroes. Adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
 - `wanderlog_update_hotel` edits check-in or check-out dates, the confirmation number, or the guest list. Select by exact hotel name, list index, or `id:<id>`. Adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
+- `wanderlog_update_transit` edits the operator, stations, schedule, or confirmation number of an existing ferry, bus, or train leg. Select by exact station name or route, list index, or `id:<id>`. Adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
 
 ### Fixed
 

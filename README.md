@@ -80,6 +80,7 @@ and a ryokan in Shinjuku."
 | `wanderlog_add_hotel`                 | Add a hotel booking with check-in/check-out dates and an optional `confirmation_number`                         |
 | `wanderlog_update_hotel`              | Edit dates, confirmation number, or guests by exact hotel name, list index, or `id:<id>`                        |
 | `wanderlog_add_transit`               | Add a ferry, bus, or train leg (carrier, from/to, dates/times) to the shared Transit section                    |
+| `wanderlog_update_transit`            | Edit a ferry, bus, or train leg by exact station name or route, list index, or `id:<id>`                        |
 | `wanderlog_add_car_rental`            | Add a rental car with pick-up/drop-off locations and times                                                      |
 | `wanderlog_add_flight`                | Add a flight (code, airline, airports, dates/times) to the Flights section                                      |
 | `wanderlog_edit_flight`               | Change a flight's departure/arrival date or time in place                                                       |
