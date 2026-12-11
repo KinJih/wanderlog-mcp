@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `wanderlog_add_hotel` accepts an optional `confirmation_number` and preserves leading zeroes. Adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
+
 ### Fixed
 
 - Refresh the trip cache after a write overlaps with a collaborator's change, so later edits target the correct itinerary blocks.

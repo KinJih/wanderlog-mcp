@@ -1,3 +1,4 @@
+// Booking confirmation support adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
@@ -27,6 +28,7 @@ export const addHotelInputSchema = {
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "must be YYYY-MM-DD")
     .describe("Check-out date, YYYY-MM-DD. Must be after check_in."),
+  confirmation_number: z.string().optional().describe("Optional booking confirmation number."),
 };
 
 export const addHotelDescription = `
@@ -41,6 +43,7 @@ type Args = {
   hotel: string;
   check_in: string;
   check_out: string;
+  confirmation_number?: string;
 };
 
 export async function addHotel(
@@ -87,7 +90,7 @@ export async function addHotel(
           checkIn: args.check_in,
           checkOut: args.check_out,
           travelerNames: [],
-          confirmationNumber: null,
+          confirmationNumber: args.confirmation_number || null,
         },
       });
       const existing = findHotelsSection(trip);
@@ -120,7 +123,7 @@ export async function addHotel(
       return trip.title;
     });
 
-    const text = `Added ${detail.name} to "${tripTitle}" · check-in ${args.check_in} → check-out ${args.check_out}.`;
+    const text = `Added ${detail.name} to "${tripTitle}", check-in ${args.check_in} → check-out ${args.check_out}.`;
     return { content: [{ type: "text", text }] };
   } catch (err) {
     const msg =

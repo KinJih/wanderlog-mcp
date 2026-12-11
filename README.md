@@ -77,7 +77,7 @@ and a ryokan in Shinjuku."
 | `wanderlog_add_note`                  | Add a note (transit tips, booking info, local advice), appended or placed before/after a block or at a position |
 | `wanderlog_edit_note`                 | Find-and-replace in notes, place annotations, and checklists. Filter by day, section, checklist, or target.     |
 | `wanderlog_remove_note`               | Remove a standalone note block by natural-language reference                                                    |
-| `wanderlog_add_hotel`                 | Add a hotel booking with check-in/check-out dates                                                               |
+| `wanderlog_add_hotel`                 | Add a hotel booking with check-in/check-out dates and an optional `confirmation_number`                         |
 | `wanderlog_add_transit`               | Add a ferry, bus, or train leg (carrier, from/to, dates/times) to the shared Transit section                    |
 | `wanderlog_add_car_rental`            | Add a rental car with pick-up/drop-off locations and times                                                      |
 | `wanderlog_add_flight`                | Add a flight (code, airline, airports, dates/times) to the Flights section                                      |
