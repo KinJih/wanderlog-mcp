@@ -75,6 +75,10 @@ export class TripCache {
         return;
       }
       if (this.entries.get(tripKey) !== entry || version <= entry.version) return;
+      if (version !== entry.version + 1) {
+        this.deleteEntry(tripKey);
+        return;
+      }
       try {
         entry.snapshot = applyOp(entry.snapshot, ops);
         entry.version = version;
@@ -106,6 +110,12 @@ export class TripCache {
       pendingOps.sort((left, right) => left.version - right.version);
       for (const pending of pendingOps) {
         if (pending.version <= version) continue;
+        if (pending.version !== version + 1) {
+          throw new WanderlogError(
+            `Trip ${tripKey} subscription missed an update at version ${version + 1}`,
+            "version_gap",
+          );
+        }
         snapshot = applyOp(snapshot, pending.ops);
         version = pending.version;
       }

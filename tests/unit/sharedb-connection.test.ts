@@ -6,6 +6,7 @@ import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import { addHotel } from "../../src/tools/add-hotel.ts";
 import { annotatePlace } from "../../src/tools/annotate-place.ts";
 import { moveBlock } from "../../src/tools/move-block.ts";
+import { movePlace } from "../../src/tools/move-place.ts";
 import { reorderPlaces } from "../../src/tools/reorder-places.ts";
 import { submitOp } from "../../src/tools/shared.ts";
 import { ShareDBClient, ShareDBPool, WS_TIMEOUT_MS } from "../../src/transport/sharedb.ts";
@@ -522,6 +523,50 @@ describe("cache updates across subscriptions", () => {
     expect((await tripCache.get("tripA")).title).toBe("t0123");
   });
 
+  it.each(["buffered", "live"] as const)(
+    "refetches on the next access after a gap in %s remote ops",
+    async (delivery) => {
+      const read = tripCache.getEntry("tripA");
+      const socket = await openSubscription();
+      const client = pool.get("tripA");
+      const firstOp = { ...remoteFrame, v: 7, op: [{ p: ["title", 1], si: "1" }] };
+      const secondOp = { ...remoteFrame, v: 8, op: [{ p: ["title", 1], si: "2" }] };
+
+      if (delivery === "buffered") {
+        const rejected = expect(read).rejects.toMatchObject({ code: "version_gap" });
+        socket.receive(secondOp);
+        socket.receive(SUBSCRIBE_ACK);
+        await rejected;
+      } else {
+        socket.receive(SUBSCRIBE_ACK);
+        const entry = await read;
+        socket.receive(secondOp);
+        expect(entry.snapshot.title).toBe("t");
+        expect(entry.version).toBe(7);
+      }
+
+      socket.receive(firstOp);
+      expect(client.isSubscribed).toBe(false);
+      expect(pool.has("tripA")).toBe(false);
+      expect(client.listenerCount("remoteOp")).toBe(0);
+      expect(client.listenerCount("closed")).toBe(0);
+
+      const refreshed = tripCache.getEntry("tripA");
+      const replacement = await openSubscription();
+      expect(replacement).not.toBe(socket);
+      replacement.receive({ ...SUBSCRIBE_ACK, data: { v: 9, data: { title: "t21" } } });
+      const entry = await refreshed;
+      expect(entry.client).not.toBe(client);
+      expect(entry.snapshot.title).toBe("t21");
+      expect(entry.version).toBe(9);
+      expect(entry.client.version).toBe(9);
+
+      replacement.receive(secondOp);
+      expect(await tripCache.getEntry("tripA")).toBe(entry);
+      expect(entry.snapshot.title).toBe("t21");
+    },
+  );
+
   it.each([
     {
       name: "one op ahead of the snapshot",
@@ -592,7 +637,7 @@ describe("cache updates across subscriptions", () => {
     await assertion;
   });
 
-  it.each(["place position", "relative block position"] as const)(
+  it.each(["reorder places", "move place", "relative block position"] as const)(
     "verifies a saved move by ID after a refetch for %s",
     async (destination) => {
       const trip = structuredClone(queenstownTrip);
@@ -602,18 +647,25 @@ describe("cache updates across subscriptions", () => {
       section.blocks.push(museum);
 
       const mutation =
-        destination === "place position"
+        destination === "reorder places"
           ? reorderPlaces(ctx, {
               trip_key: "tripA",
               section: section.heading,
               place_ref: "Queenstown Gardens",
               position: 2,
             })
-          : moveBlock(ctx, {
-              trip_key: "tripA",
-              block: "Queenstown Gardens",
-              after: "Museum",
-            });
+          : destination === "move place"
+            ? movePlace(ctx, {
+                trip_key: "tripA",
+                target_section: section.heading,
+                place_ref: "Queenstown Gardens",
+                position: 2,
+              })
+            : moveBlock(ctx, {
+                trip_key: "tripA",
+                block: "Queenstown Gardens",
+                after: "Museum",
+              });
       const socket = await openSubscription();
       socket.receive({ ...SUBSCRIBE_ACK, data: { v: 7, data: trip } });
       await flush();
@@ -622,7 +674,7 @@ describe("cache updates across subscriptions", () => {
       expect(write).toMatchObject({ a: "op", v: 7, op: [move] });
 
       const withMove = applyOp(trip, [move]);
-      if (destination === "place position") {
+      if (destination === "reorder places") {
         withMove.itinerary.sections.unshift({ ...section, id: 2, heading: "New list", blocks: [] });
       } else {
         withMove.itinerary.sections[2]!.blocks.unshift({
@@ -630,6 +682,13 @@ describe("cache updates across subscriptions", () => {
           type: "note",
           text: { ops: [{ insert: "New note" }] },
         });
+        if (destination === "move place") {
+          withMove.itinerary.sections[2]!.blocks.unshift({
+            id: 3,
+            type: "place",
+            place: { name: "Collaborator place" },
+          });
+        }
       }
       socket.receive({ ...remoteFrame, src: "sess", seq: write.seq, v: 8 });
       const replacement = await openSubscription();
@@ -637,13 +696,16 @@ describe("cache updates across subscriptions", () => {
 
       const result = await mutation;
       expect(result.isError).toBeUndefined();
-      const position = destination === "place position" ? 2 : 3;
+      const position = destination === "reorder places" ? 2 : 3;
       expect(result.content[0]!.text).toContain(`position ${position}`);
       const refreshed = await tripCache.get("tripA");
       const movedSection = refreshed.itinerary.sections.find(
         (current) => current.id === section.id,
       );
-      expect(movedSection?.blocks[position - 1]).toEqual(gardens);
+      const blocks = movedSection!.blocks;
+      expect(
+        (destination === "move place" ? blocks.filter(isPlaceBlock) : blocks)[position - 1],
+      ).toEqual(gardens);
     },
   );
 
