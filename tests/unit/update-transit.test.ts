@@ -171,6 +171,23 @@ it.each(["before editing", "during station lookup"] as const)(
   },
 );
 
+it.each([
+  [undefined, "New Central"],
+  [undefined, undefined],
+  ["123", "New Central"],
+  [1.5, undefined],
+] as const)("rejects block ID %j before lookup or save (from: %j)", async (id, from) => {
+  const { ctx, rest, submit } = setup({ ...original, id: id as number }, { ...original, id: 124 });
+
+  const result = await updateTransit(ctx, { ...args, from, carrier: "New Rail" });
+
+  expect(result.isError).toBe(true);
+  expect(result.content[0]!.text).toContain("missing or invalid block ID");
+  expect(rest.searchPlacesAutocomplete).not.toHaveBeenCalled();
+  expect(rest.getPlaceDetails).not.toHaveBeenCalled();
+  expect(submit).not.toHaveBeenCalled();
+});
+
 it("invalidates the cache when a duplicate transit ID appears after submission", async () => {
   const { ctx, cache, refreshAfterSubmit } = setup(original);
   refreshAfterSubmit((saved) => {

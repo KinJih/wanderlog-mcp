@@ -1,34 +1,42 @@
 // Adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
 import { WanderlogError } from "../errors.js";
-import type { PlaceBlock, TransitBlock, TripPlan } from "../types.js";
-import { isPlaceBlock, isTransitBlock } from "../types.js";
+import { formatBlockLine } from "../formatters/trip-summary.js";
+import type { Block, PlaceBlock, TransitBlock, TripPlan } from "../types.js";
+import { isTransitBlock } from "../types.js";
 
 type BookingKind = "transit" | "hotel";
+type BookingPlaceBlock = Omit<PlaceBlock, "place"> & { place?: { name?: string } | null };
 type BookingMatch = {
   sectionIndex: number;
   blockIndex: number;
-  block: PlaceBlock | TransitBlock;
+  block: BookingPlaceBlock | TransitBlock;
   label: string;
 };
 
 type BookingCandidate = BookingMatch & {
+  index?: number;
   names: string[];
   route?: { from: string; to: string };
 };
+
+export function isBookingPlaceBlock(block: Block): block is BookingPlaceBlock {
+  return block.type === "place";
+}
 
 function normalize(text: string): string {
   return text.toLowerCase().trim().replace(/\s+/g, " ");
 }
 
-function describe(block: PlaceBlock | TransitBlock): Omit<BookingCandidate, keyof BookingMatch> & {
-  label: string;
-} {
+function describe(
+  block: BookingMatch["block"],
+): Pick<BookingCandidate, "label" | "names" | "route"> {
   if (block.type === "place") {
+    const name = block.place?.name ?? "";
     const { checkIn, checkOut } = block.hotel ?? {};
     const range = [checkIn, checkOut].filter(Boolean).join(" -> ");
     return {
-      label: `hotel ${block.place.name} (${range || "date unavailable"})`,
-      names: [normalize(block.place.name)],
+      label: `hotel ${name || "(unnamed)"} (${range || "date unavailable"})`,
+      names: [normalize(name)],
     };
   }
 
@@ -49,21 +57,31 @@ function describe(block: PlaceBlock | TransitBlock): Omit<BookingCandidate, keyo
 
 function listBookings(trip: TripPlan, kind: BookingKind) {
   const bookings: BookingCandidate[] = [];
+  let visibleCount = 0;
   trip.itinerary.sections.forEach((section, sectionIndex) => {
     section.blocks.forEach((block, blockIndex) => {
       const transit = kind === "transit" && isTransitBlock(block);
       const hotel =
-        kind === "hotel" && isPlaceBlock(block) && (section.type === "hotels" || !!block.hotel);
-      if (transit || hotel) bookings.push({ sectionIndex, blockIndex, block, ...describe(block) });
+        kind === "hotel" &&
+        isBookingPlaceBlock(block) &&
+        (section.type === "hotels" || !!block.hotel);
+      if (transit || hotel) {
+        const index = formatBlockLine(block, "concise") ? ++visibleCount : undefined;
+        bookings.push({ sectionIndex, blockIndex, block, index, ...describe(block) });
+      }
     });
   });
-  return bookings.map((booking, index) => ({ ...booking, index: index + 1 }));
+  return bookings;
 }
 
 function formatBookings(bookings: ReturnType<typeof listBookings>): string {
   return (
-    bookings.map(({ index, label, block }) => `  ${index}. ${label} [id:${block.id}]`).join("\n") ||
-    "  (none)"
+    bookings
+      .map(
+        ({ index, label, block }) =>
+          `  ${index === undefined ? "" : `${index}. `}${label} [id:${block.id}]`,
+      )
+      .join("\n") || "  (none)"
   );
 }
 
@@ -82,6 +100,7 @@ export function resolveBookingRef(trip: TripPlan, ref: string, kind: BookingKind
   const id = /^id:(-?\d+)$/i.exec(trimmed);
   const candidates = bookings.filter((booking) => {
     if (id) return Number.isSafeInteger(Number(id[1])) && booking.block.id === Number(id[1]);
+    if (booking.index === undefined) return false;
     if (index && booking.index === Number(index[2])) return true;
     if (index?.[1] === "#") return false;
     return (
@@ -102,7 +121,7 @@ export function resolveBookingRef(trip: TripPlan, ref: string, kind: BookingKind
     ? `No ${kindLabel} matches "${ref}" in "${trip.title}".`
     : `Enter a non-blank ${kindLabel} reference.`;
   throw new WanderlogError(
-    `${message}\nExisting ${kindLabel}s\n${formatBookings(bookings)}`,
+    `${message}\nExisting ${kindLabel}s\n${formatBookings(bookings.filter((booking) => booking.index !== undefined))}`,
     "booking_not_found",
   );
 }

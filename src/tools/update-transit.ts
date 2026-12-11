@@ -9,6 +9,7 @@ import {
   findBookingBlocksById,
   findBookingWriteTarget,
   patchObject,
+  requireBookingBlockId,
   setField,
 } from "./bookings-shared.js";
 import { isValidDate, resolveEndpointPlace, submitOp, validateChronology } from "./shared.js";
@@ -122,7 +123,7 @@ export async function updateTransit(ctx: AppContext, args: Args): Promise<ToolRe
     let pinnedId: number | undefined;
     if (from !== undefined || to !== undefined) {
       const { snapshot, geos } = await ctx.tripCache.getEntry(trip_key);
-      pinnedId = resolveBookingRef(snapshot, transit, "transit").block.id;
+      pinnedId = requireBookingBlockId(resolveBookingRef(snapshot, transit, "transit").block.id);
       findBookingWriteTarget(snapshot, pinnedId);
       [fromPlace, toPlace] = await Promise.all([
         from === undefined ? undefined : resolveEndpointPlace(ctx, snapshot, geos, from),
@@ -136,7 +137,9 @@ export async function updateTransit(ctx: AppContext, args: Args): Promise<ToolRe
     const fields = { carrier, confirmationNumber: clearCode ? undefined : confirmation_number };
 
     const text = await submitOp(ctx, trip_key, async (entry, submit) => {
-      const blockId = pinnedId ?? resolveBookingRef(entry.snapshot, transit, "transit").block.id;
+      const blockId =
+        pinnedId ??
+        requireBookingBlockId(resolveBookingRef(entry.snapshot, transit, "transit").block.id);
       const target = findBookingWriteTarget(entry.snapshot, blockId);
       if (!target || !isTransitBlock(target.block))
         throw new WanderlogError("Transit booking moved or was removed", "stale_target");

@@ -6,6 +6,16 @@ import type { Block, TripPlan } from "../types.js";
 
 type Path = Json0Op["p"];
 
+export function requireBookingBlockId(blockId: unknown): number {
+  if (typeof blockId !== "number" || !Number.isSafeInteger(blockId)) {
+    throw new WanderlogError(
+      "Cannot edit booking: the selected booking has a missing or invalid block ID.",
+      "invalid_block_id",
+    );
+  }
+  return blockId;
+}
+
 export function findBookingBlocksById(trip: TripPlan, blockId: number) {
   const matches: Array<{ sectionIndex: number; blockIndex: number; block: Block }> = [];
   trip.itinerary.sections.forEach((section, sectionIndex) => {

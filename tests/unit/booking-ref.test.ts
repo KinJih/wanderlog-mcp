@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { formatTrip } from "../../src/formatters/trip-summary.ts";
 import { resolveBookingRef } from "../../src/resolvers/booking-ref.ts";
 import type { PlaceBlock, TransitBlock } from "../../src/types.ts";
 import { bookingTrip, place } from "./helpers/booking-fixtures.ts";
@@ -123,4 +124,46 @@ it("preserves compatibility characters in names and selector syntax", () => {
       expect.objectContaining({ code: "booking_not_found" }),
     );
   }
+});
+
+it("numbers only hotels displayed by get_trip and keeps hidden hotels selectable by ID", () => {
+  const unnamed = hotel(80, "", "2026-12-14");
+  const missingName = hotel(81, "Missing", "2026-12-15");
+  Reflect.deleteProperty(missingName.place, "name");
+  const missingPlace = hotel(82, "Missing", "2026-12-16");
+  Reflect.deleteProperty(missingPlace, "place");
+  const visible = hotel(83, "Pine Inn", "2026-12-17");
+  const hotels = bookingTrip({
+    type: "hotels",
+    blocks: [unnamed, missingName, missingPlace, visible],
+  });
+
+  for (const format of ["concise", "detailed"] as const) {
+    expect(formatTrip(hotels, format)).toMatch(/🏨 hotels\n {2}• Pine Inn[^\n]*$/);
+  }
+  expect(resolveBookingRef(hotels, "#1", "hotel").block).toBe(visible);
+  expect(resolveBookingRef(hotels, "1", "hotel").block).toBe(visible);
+  for (const block of [unnamed, missingName, missingPlace]) {
+    expect(resolveBookingRef(hotels, `id:${block.id}`, "hotel").block).toBe(block);
+  }
+  for (const ref of ["#2", "2", "Missing", " "]) {
+    expect(() => resolveBookingRef(hotels, ref, "hotel")).toThrow(
+      /Existing hotels\n {2}1\. hotel Pine Inn .*\[id:83\]$/,
+    );
+  }
+  visible.id = unnamed.id;
+  expect(() => resolveBookingRef(hotels, "id:80", "hotel")).toThrow(
+    /\n {2}hotel \(unnamed\) .*\[id:80\]\n {2}1\. hotel Pine Inn .*\[id:80\]$/,
+  );
+});
+
+it("counts transit legs with missing station names in trip listing order", () => {
+  const unnamed = leg(91, "Missing", "Bay");
+  Reflect.deleteProperty(unnamed.depart!.place!, "name");
+  const next = leg(92, "Oak", "Lake");
+  const transit = bookingTrip({ type: "transit", blocks: [unnamed, next] });
+
+  expect(formatTrip(transit, "concise")).toContain("? → Bay");
+  expect(resolveBookingRef(transit, "Bay", "transit").block).toBe(unnamed);
+  expect(resolveBookingRef(transit, "#2", "transit").block).toBe(next);
 });

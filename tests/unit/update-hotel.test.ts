@@ -116,6 +116,28 @@ it("refuses to update a hotel whose ID is shared by a non-booking block", async 
   expect(submit).not.toHaveBeenCalled();
 });
 
+it.each([undefined, "123", 1.5])("rejects block ID %j before saving", async (id) => {
+  const { ctx, submit } = setup({ ...original, id: id as number });
+  const result = await updateHotel(ctx, { ...args, hotel: "#1", confirmation_number: "NEW" });
+
+  expect(result.isError).toBe(true);
+  expect(result.content[0]!.text).toContain("missing or invalid block ID");
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it("updates a hidden hotel by ID even when its place is absent", async () => {
+  const block: PlaceBlock = { ...original };
+  Reflect.deleteProperty(block, "place");
+  const { ctx, entry } = setup(block);
+  const result = await updateHotel(ctx, { ...args, hotel: "id:123", confirmation_number: "NEW" });
+
+  expect(result.content[0]!.text).toBe("Updated hotel id:123.");
+  expect(entry.snapshot.itinerary.sections[0]!.blocks[0]).toHaveProperty("hotel", {
+    ...original.hotel,
+    confirmationNumber: "NEW",
+  });
+});
+
 it("invalidates the cache when a duplicate hotel ID appears after submission", async () => {
   const { ctx, cache, refreshAfterSubmit } = setup();
   refreshAfterSubmit((saved) => {
