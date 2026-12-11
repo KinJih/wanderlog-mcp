@@ -64,7 +64,7 @@ it("lists ambiguous candidates with their original indices and IDs", () => {
     expect.objectContaining({
       code: "booking_ambiguous",
       message: expect.stringMatching(
-        /Use the list index or id:<id>\.\n  2\. train .*Hill Station -> Bay .*\[id:91\]\n  4\. train .*Bay -> Lake .*\[id:90\]$/,
+        /Use the list index or id:<id>\.\n {2}2\. train .*Hill Station -> Bay .*\[id:91\]\n {2}4\. train .*Bay -> Lake .*\[id:90\]$/,
       ),
     }),
   );
@@ -77,7 +77,7 @@ it.each(["the train", "Hill", "Oak -> Hill Station", "5", "id:80", " \t "])(
       expect.objectContaining({
         code: "booking_not_found",
         message: expect.stringMatching(
-          /\n  1\. .*\[id:92\]\n  2\. .*\[id:91\]\n  3\. .*\[id:93\]\n  4\. .*\[id:90\]$/,
+          /\n {2}1\. .*\[id:92\]\n {2}2\. .*\[id:91\]\n {2}3\. .*\[id:93\]\n {2}4\. .*\[id:90\]$/,
         ),
       }),
     );
