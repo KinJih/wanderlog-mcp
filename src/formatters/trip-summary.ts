@@ -48,28 +48,54 @@ export function formatTripList(trips: TripPlanSummary[], format: ResponseFormat)
     .join("\n\n");
 }
 
-export function formatTrip(trip: TripPlan, format: ResponseFormat, dayFilter?: Section): string {
-  if (dayFilter) return formatDay(trip, dayFilter, format);
+type SectionHotelIndices = ReadonlyArray<number | undefined>;
+
+export function formatTrip(
+  trip: TripPlan,
+  format: ResponseFormat,
+  dayFilter?: Section,
+  hotelIndices?: ReadonlyArray<SectionHotelIndices | undefined>,
+): string {
+  const sections = trip.itinerary.sections;
+  if (dayFilter) {
+    return formatDay(trip, dayFilter, format, hotelIndices?.[sections.indexOf(dayFilter)]);
+  }
 
   const parts: string[] = [formatTripHeader(trip, format)];
 
-  for (const section of trip.itinerary.sections) {
-    const rendered = renderSection(section, format);
+  for (const [sectionIndex, section] of sections.entries()) {
+    const rendered = renderSection(section, format, hotelIndices?.[sectionIndex]);
     if (rendered) parts.push("", rendered);
   }
 
   return parts.join("\n");
 }
 
-function renderSection(section: Section, format: ResponseFormat): string | null {
+function formatSectionBlocks(
+  section: Section,
+  format: ResponseFormat,
+  hotelIndices?: SectionHotelIndices,
+): string[] {
+  return (section.blocks ?? [])
+    .map((block, blockIndex) => {
+      const line = formatBlockLine(block, format);
+      const index = hotelIndices?.[blockIndex];
+      return line && index !== undefined ? `[hotel #${index}] ${line}` : line;
+    })
+    .filter((line): line is string => Boolean(line));
+}
+
+function renderSection(
+  section: Section,
+  format: ResponseFormat,
+  hotelIndices?: SectionHotelIndices,
+): string | null {
   if (section.mode === "dayPlan" && section.date) {
-    return renderDaySection(section, format);
+    return renderDaySection(section, format, hotelIndices);
   }
 
   const sectionText = section.text ? trimNote(deltaToMarkdown(section.text)) : "";
-  const blockLines = (section.blocks ?? [])
-    .map((b) => formatBlockLine(b, format))
-    .filter(Boolean) as string[];
+  const blockLines = formatSectionBlocks(section, format, hotelIndices);
 
   const icon = sectionIcon(section);
   const heading = section.heading?.trim() || sectionDefaultHeading(section);
@@ -89,12 +115,16 @@ function renderSection(section: Section, format: ResponseFormat): string | null 
   return parts.join("\n");
 }
 
-function renderDaySection(section: Section, format: ResponseFormat): string {
+function renderDaySection(
+  section: Section,
+  format: ResponseFormat,
+  hotelIndices?: SectionHotelIndices,
+): string {
   const label = formatDayLabel(section);
   if (section.blocks.length === 0) {
     return `📅 ${label}\n  (no plans)`;
   }
-  const lines = section.blocks.map((b) => formatBlockLine(b, format)).filter(Boolean) as string[];
+  const lines = formatSectionBlocks(section, format, hotelIndices);
   return `📅 ${label}\n${lines.map((l) => `  • ${l}`).join("\n")}`;
 }
 
@@ -147,13 +177,18 @@ function formatTripHeader(trip: TripPlan, format: ResponseFormat): string {
   return extras.join("\n");
 }
 
-function formatDay(trip: TripPlan, section: Section, format: ResponseFormat): string {
+function formatDay(
+  trip: TripPlan,
+  section: Section,
+  format: ResponseFormat,
+  hotelIndices?: SectionHotelIndices,
+): string {
   const label = formatDayLabel(section);
   const header = `${trip.title} — ${label}`;
   if (section.blocks.length === 0) {
     return `${header}\n(no plans for this day yet)`;
   }
-  const lines = section.blocks.map((b) => formatBlockLine(b, format)).filter(Boolean) as string[];
+  const lines = formatSectionBlocks(section, format, hotelIndices);
   return `${header}\n${lines.map((l) => `• ${l}`).join("\n")}`;
 }
 

@@ -55,11 +55,11 @@ function describe(
   };
 }
 
-function listBookings(trip: TripPlan, kind: BookingKind) {
-  const bookings: BookingCandidate[] = [];
+export function listBookings(trip: TripPlan, kind: BookingKind) {
+  const bookings: Array<Omit<BookingMatch, "label"> & { index?: number }> = [];
   let visibleCount = 0;
   trip.itinerary.sections.forEach((section, sectionIndex) => {
-    section.blocks.forEach((block, blockIndex) => {
+    section.blocks?.forEach((block, blockIndex) => {
       const transit = kind === "transit" && isTransitBlock(block);
       const hotel =
         kind === "hotel" &&
@@ -67,18 +67,28 @@ function listBookings(trip: TripPlan, kind: BookingKind) {
         (section.type === "hotels" || !!block.hotel);
       if (transit || hotel) {
         const index = formatBlockLine(block, "concise") ? ++visibleCount : undefined;
-        bookings.push({ sectionIndex, blockIndex, block, index, ...describe(block) });
+        bookings.push({ sectionIndex, blockIndex, block, index });
       }
     });
   });
   return bookings;
 }
 
-function formatBookings(bookings: ReturnType<typeof listBookings>): string {
+function formatBookings(trip: TripPlan, bookings: BookingCandidate[]): string {
+  const idCounts = new Map<number, number>();
+  for (const section of trip.itinerary.sections) {
+    for (const { id } of section.blocks ?? []) {
+      idCounts.set(id, (idCounts.get(id) ?? 0) + 1);
+    }
+  }
   return (
     bookings
       .map(({ index, label, block }) => {
-        const idLabel = Number.isSafeInteger(block.id) ? `[id:${block.id}]` : "[no usable id]";
+        const { id } = block;
+        let idLabel = "[no usable id]";
+        if (Number.isSafeInteger(id)) {
+          idLabel = (idCounts.get(id) ?? 0) > 1 ? "[duplicate id]" : `[id:${id}]`;
+        }
         return `  ${index === undefined ? "" : `${index}. `}${label} ${idLabel}`;
       })
       .join("\n") || "  (none)"
@@ -94,7 +104,10 @@ function matchesRoute(ref: string, route: BookingCandidate["route"]): boolean {
 export function resolveBookingRef(trip: TripPlan, ref: string, kind: BookingKind): BookingMatch {
   const trimmed = ref.trim();
   const normalized = normalize(trimmed);
-  const bookings = listBookings(trip, kind);
+  const bookings = listBookings(trip, kind).map((booking) => ({
+    ...booking,
+    ...describe(booking.block),
+  }));
   const kindLabel = kind === "transit" ? "transit booking" : "hotel";
   const index = /^(#?)(\d+)$/.exec(trimmed);
   const idRef = /^id:(-?\d+)$/i.exec(trimmed);
@@ -113,7 +126,7 @@ export function resolveBookingRef(trip: TripPlan, ref: string, kind: BookingKind
   if (candidates.length === 1) return candidates[0]!;
   if (candidates.length > 1) {
     throw new WanderlogError(
-      `"${ref}" matches ${candidates.length} ${kindLabel}s. Use #<index> or id:<id>.\nExisting ${kindLabel}s\n${formatBookings(bookings)}`,
+      `"${ref}" matches ${candidates.length} ${kindLabel}s. Use #<index> or id:<id>.\nExisting ${kindLabel}s\n${formatBookings(trip, bookings)}`,
       "booking_ambiguous",
     );
   }
@@ -122,7 +135,7 @@ export function resolveBookingRef(trip: TripPlan, ref: string, kind: BookingKind
     ? `No ${kindLabel} matches "${ref}" in "${trip.title}".`
     : `Enter a non-blank ${kindLabel} reference.`;
   throw new WanderlogError(
-    `${message}\nExisting ${kindLabel}s\n${formatBookings(bookings)}`,
+    `${message}\nExisting ${kindLabel}s\n${formatBookings(trip, bookings)}`,
     "booking_not_found",
   );
 }

@@ -12,6 +12,10 @@ All notable changes to this project are documented here. The format follows
 - `wanderlog_update_hotel` edits check-in or check-out dates, the confirmation number, or the guest list. Select by exact hotel name, list index, or `id:<id>`. Adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
 - `wanderlog_update_transit` edits the operator, stations, schedule, or confirmation number of an existing ferry, bus, or train leg. Select by exact station name or route, list index, or `id:<id>`. Adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
 
+### Changed
+
+- `wanderlog_get_trip` shows hotel booking indices in concise and detailed views. Booking error listings flag block IDs shared by multiple blocks as duplicates.
+
 ### Fixed
 
 - Refresh the trip cache after a write overlaps with a collaborator's change, so later edits target the correct itinerary blocks.

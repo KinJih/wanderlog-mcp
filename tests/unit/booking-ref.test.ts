@@ -1,10 +1,11 @@
 import { expect, it } from "vitest";
 import { formatTrip } from "../../src/formatters/trip-summary.ts";
 import { resolveBookingRef } from "../../src/resolvers/booking-ref.ts";
+import { getTrip } from "../../src/tools/get-trip.ts";
 import type { PlaceBlock, TransitBlock } from "../../src/types.ts";
-import { bookingTrip, place } from "./helpers/booking-fixtures.ts";
+import { bookingTrip, mockBookingContext, place } from "./helpers/booking-fixtures.ts";
 
-function hotel(id: number, name: string, checkIn: string): PlaceBlock {
+function hotel(id: number, name: string, checkIn: string | null): PlaceBlock {
   return {
     id,
     type: "place",
@@ -95,6 +96,17 @@ it("lists only safe integer IDs and selects only the numeric ID from matching sp
   );
 });
 
+it("marks booking IDs shared with non-booking blocks as duplicates", () => {
+  const hotels = bookingTrip(
+    { type: "hotels", blocks: [hotel(80, "Pine Inn", "2026-12-14")] },
+    { type: "normal", blocks: [{ id: 80, type: "place", place: place("Museum") }] },
+  );
+
+  expect(() => resolveBookingRef(hotels, "Missing hotel", "hotel")).toThrow(
+    /\n {2}1\. hotel Pine Inn .*\[duplicate id\]$/,
+  );
+});
+
 it.each(["the train", "Hill", "Oak -> Hill Station", "5", "id:80", " \t "])(
   "lists the transit legs in document order when %j cannot select one",
   (ref) => {
@@ -176,8 +188,34 @@ it("numbers only hotels displayed by get_trip and keeps hidden hotels selectable
   }
   visible.id = unnamed.id;
   expect(() => resolveBookingRef(hotels, "id:80", "hotel")).toThrow(
-    /matches 2 hotels\.[\s\S]*\n {2}1\. hotel Pine Inn .*\[id:80\]$/,
+    /matches 2 hotels\.[\s\S]*hotel \(unnamed\) .*\[duplicate id\][\s\S]*\n {2}1\. hotel Pine Inn .*\[duplicate id\]$/,
   );
+});
+
+it("shows strict hotel indices in full and day-filtered trip views", async () => {
+  const undated = hotel(81, "River Lodge", null);
+  const hotels = bookingTrip(
+    { type: "hotels", blocks: [hotel(80, "Pine Inn", "2026-12-14"), hotel(82, "", null)] },
+    {
+      type: "normal",
+      blocks: [{ id: 83, type: "place", place: place("Museum") }, undated],
+    },
+    { type: "normal", blocks: [hotel(84, "Day Inn", null)] },
+  );
+  Object.assign(hotels.itinerary.sections[2]!, { mode: "dayPlan", date: "2026-12-14" });
+  const { ctx } = mockBookingContext(hotels);
+  const args = { trip_key: hotels.key };
+
+  expect(resolveBookingRef(hotels, "#2", "hotel").block).toBe(undated);
+  for (const response_format of ["concise", "detailed"] as const) {
+    const full = await getTrip(ctx, { ...args, response_format });
+    expect(full.content[0]!.text).toMatch(/• \[hotel #1\] Pine Inn[^\n]*\n/);
+    expect(full.content[0]!.text).toContain("• Museum\n  • [hotel #2] River Lodge");
+    expect(full.content[0]!.text).toContain("• [hotel #3] Day Inn");
+
+    const day = await getTrip(ctx, { ...args, response_format, day: "day 1" });
+    expect(day.content[0]!.text).toMatch(/\n• \[hotel #3\] Day Inn$/);
+  }
 });
 
 it("counts transit legs with missing station names in trip listing order", () => {
