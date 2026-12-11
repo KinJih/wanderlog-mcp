@@ -18,7 +18,12 @@ First release of the community fork, [KinJih/wanderlog-mcp](https://github.com/K
 
 ### Added
 
-- Flights, from u8cat (Zichen Zhang): flight creation, plus note and place positioning, `append_note`, note support in `wanderlog_move_block`, and `refresh` on `wanderlog_get_trip`. The fork also added a longer, configurable WebSocket timeout (`WANDERLOG_WS_TIMEOUT_MS`, up to 10 minutes).
+- Flight and itinerary tools from u8cat (Zichen Zhang), who also added `refresh` to `wanderlog_get_trip`:
+  - `wanderlog_add_flight` creates a leg in the Flights section from its flight code, airline name, IATA airport codes, and times. `wanderlog_edit_flight` changes a leg's times in place. Select by route when legs share a flight number.
+  - `wanderlog_add_place` and `wanderlog_add_note` support a 1-based `position` or placement `before` or `after` another block. For notes, the target can be a place, reservation, or another note. When only a relative target is given, the note goes into that block's day.
+  - `wanderlog_annotate_place` accepts `append_note` to add text while preserving the existing note and its formatting.
+  - `wanderlog_move_block` moves notes and accepts them as `before` or `after` targets. Refer to a note as `"note: <part of its text>"`. When text repeats, the match is narrowed to the other block's day.
+  - `wanderlog_get_block_json` shows stored fields for an individual block, such as a flight, hotel, or place, that `wanderlog_get_trip` does not display. Internal IDs are removed.
 - Custom-list matching, list creation and discovery (`list_sections`), "in <list>" place references, and batch place moves, from markmace ([upstream PR #106](https://github.com/shaikhspeare/wanderlog-mcp/pull/106)).
 - Documentation that identifies the project as a community fork and how to install it from GitHub.
 - `CONTRIBUTING.md`, `SECURITY.md` and this changelog.
@@ -27,8 +32,8 @@ First release of the community fork, [KinJih/wanderlog-mcp](https://github.com/K
 
 ### Changed
 
-- Reversed place times and flight arrivals at or before departure now need explicit intent. Flight local-time reversal is bounded by the time zone span.
-- The WebSocket handshake, subscribe and submit deadline defaults to 30 seconds instead of 10. A cold `wanderlog_get_trip` read waits for the live subscription (upstream PR #93 is deferred).
+- Use `overnight: true` in `wanderlog_add_place` or `wanderlog_annotate_place` for places that run past midnight. Enter the actual arrival date for flights. On flight adds and edits, use `allow_local_time_reversal: true` only when time zones make the local arrival appear at or before departure. The reversal is bounded by the time zone span.
+- The WebSocket handshake, subscribe and submit deadline defaults to 30 seconds instead of 10 and is configurable via `WANDERLOG_WS_TIMEOUT_MS` (up to 10 minutes). A cold `wanderlog_get_trip` read waits for the live subscription (upstream PR #93 is deferred).
 - Stored place timestamps are compared using their displayed clock.
 - GitHub Actions are pinned to full commit SHAs, with the version in a comment.
 - Dependency updates via Dependabot, including `ws` 8.23.2.
@@ -39,10 +44,61 @@ First release of the community fork, [KinJih/wanderlog-mcp](https://github.com/K
 - `add_place` submits all destinations and fields atomically, including a new custom list together with its first place. Blank section references are rejected before lookup, and place destination rules also apply to inferred sections.
 - Rate-limit retries stop when the trip version changes.
 - HTTP contexts are evicted only after their active requests finish.
+- Custom-list lifecycle operations reject duplicate or ambiguous section headings instead of silently changing the first match.
+- A failed startup authentication probe gets one shared retry on the first tool call, so valid sessions can recover from a transient network or proxy error without restarting the server.
+- The `note` parameter of `wanderlog_annotate_place` replaces the existing note, including notes containing images, instead of appending to it.
+- Place lookups skip autocomplete entries without a place ID, so a missing ID ahead of a valid result no longer causes a "Place not found" error when adding places, hotels, journal stops, or transit endpoints. `wanderlog_search_places` also omits those entries instead of listing them as `undefined`.
 
 ## [0.3.2] - upstream baseline
 
 Upstream bumped `package.json` to 0.3.2 but never tagged it. Highlights of upstream work up to this point: trip forwarding email, expense tools, hotel search, travel journals, transit and car-rental bookings, custom sections with notes and checklists, `wanderlog_set_checklist_item`, Markdown note formatting, itinerary block reordering, place selection by `place_id`, and tools to move places and reorder places and lists. See the [upstream releases](https://github.com/shaikhspeare/wanderlog-mcp/releases) for earlier history.
+
+- `wanderlog_search_hotels` searches Wanderlog's hotel aggregator across Airbnb, Expedia, Google, and Kayak. It returns ranked offers with per-vendor price comparisons and exposes available filters without requiring internal enum values.
+- `wanderlog_add_place` accepts an optional `place_id`, so the detailed output of `wanderlog_search_places` can select the exact branch or city.
+- Place and custom-list ordering tools support explicit 1-based positions with bounds validation.
+- `wanderlog_move_place` moves places between custom lists and itinerary days while preserving their metadata.
+
+## 0.3.1
+
+### Fixed
+
+- Wanderlog rate-limits rapid edits — burst mutations (an LLM building a full itinerary) now retry automatically with backoff instead of failing with an opaque "Submit op timeout".
+- Rate-limit rejections that can't be retried surface as a clear error instead of a 10-second hang.
+- New day sections created by `wanderlog_update_trip_dates` now match Wanderlog's native section shape exactly.
+
+## 0.3.0
+
+### Added
+
+- `wanderlog_search_guides` + `wanderlog_get_guide` — discover and read user-written Wanderlog travel guides. The LLM can ask "what guides exist for Vietnam?" and pull full itineraries to use as inspiration.
+- `wanderlog_remove_note` — remove standalone note blocks by natural-language reference.
+- `wanderlog_edit_note` — find-and-replace across note blocks, place annotations, and checklist titles/items.
+
+### Fixed
+
+- Detailed mode no longer truncates place notes or note blocks — guides and itineraries render their full commentary.
+- Notes containing embeds no longer render as `[object Object]`; place references now match across hyphen/dash differences (e.g. `"Roppongi Hills - Tokyo City View"`).
+
+## 0.2.0
+
+### Added
+
+- `wanderlog_rename_day` — replace auto-generated day headings (e.g. `"Barcelona"`) with descriptive ones (`"Arrival — Feria de Abril"`). Pass `""` to reset back to the default.
+
+### Changed
+
+- Tools table now documents `wanderlog_annotate_place` and `wanderlog_add_expense` (shipped previously, missing from v0.1.0 docs).
+
+## 0.1.0
+
+### Added
+
+- Full itinerary building: places, notes, hotels, and checklists in a single conversation.
+- `wanderlog_search_places` — find real-world places near any destination using Wanderlog's place database.
+- `wanderlog_add_note` — interleave transit tips, booking info, and local advice between places.
+- `wanderlog_add_checklist` — pre-trip and per-day checklists (visa, currency, timed-entry tickets).
+- MCP server instructions injected at startup so Claude builds complete itineraries automatically.
+- Startup auth probe — catches expired cookies immediately instead of failing mid-conversation.
 
 [Unreleased]: https://github.com/KinJih/wanderlog-mcp/compare/v0.4.0...HEAD
 [0.4.0]: https://github.com/KinJih/wanderlog-mcp/releases/tag/v0.4.0
