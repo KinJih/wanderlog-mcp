@@ -54,5 +54,14 @@ export function mockBookingContext(trip: TripPlan) {
     pool: { get: () => client },
     tripCache: cache,
   } as unknown as AppContext;
-  return { ctx, entry, client, submit: client.submit, rest, cache };
+  function refreshAfterSubmit(change: (saved: TripPlan) => void) {
+    client.submit.mockImplementationOnce(async (ops) => {
+      const saved = applyOp(entry.snapshot, ops);
+      change(saved);
+      client.version += 2;
+      cache.get.mockResolvedValueOnce(saved);
+    });
+  }
+
+  return { ctx, entry, client, submit: client.submit, rest, cache, refreshAfterSubmit };
 }

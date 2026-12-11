@@ -52,10 +52,16 @@ async function withSubmitLock<T>(tripKey: string, fn: () => Promise<T>): Promise
  * - Ambiguous submit failures and cache update failures invalidate the cache.
  * - Confirmed server rejections and callback errors leave the cache intact.
  */
+type RefreshSubmitOptions = { refreshOnVersionChange: true };
+type Submit = {
+  (ops: Json0Op[]): Promise<void>;
+  (ops: Json0Op[], options: RefreshSubmitOptions): Promise<TripPlan>;
+};
+
 export async function submitOp<T>(
   ctx: AppContext,
   tripKey: string,
-  mutate: (entry: CacheEntry, submit: (ops: Json0Op[]) => Promise<void>) => Promise<T> | T,
+  mutate: (entry: CacheEntry, submit: Submit) => Promise<T> | T,
 ): Promise<T> {
   return withSubmitLock(tripKey, async () => {
     let currentEntry = await ctx.tripCache.getEntry(tripKey);
@@ -63,7 +69,12 @@ export async function submitOp<T>(
       get: (_initialEntry, property) => Reflect.get(currentEntry, property),
     });
     let client = ctx.pool.get(tripKey);
-    const submit = async (ops: Json0Op[]): Promise<void> => {
+    function submit(ops: Json0Op[]): Promise<void>;
+    function submit(ops: Json0Op[], options: RefreshSubmitOptions): Promise<TripPlan>;
+    async function submit(
+      ops: Json0Op[],
+      _options?: RefreshSubmitOptions,
+    ): Promise<void | TripPlan> {
       const submittedVersion = client.version;
       try {
         if (!client.isSubscribed) {
@@ -88,6 +99,7 @@ export async function submitOp<T>(
           ctx.tripCache.invalidate(tripKey);
           throw err;
         }
+        if (_options?.refreshOnVersionChange) return entry.snapshot;
         return;
       }
 
@@ -105,7 +117,8 @@ export async function submitOp<T>(
           "Re-read the trip with wanderlog_get_trip before retrying to avoid a duplicate write.",
         );
       }
-    };
+      if (_options?.refreshOnVersionChange) return entry.snapshot;
+    }
 
     return mutate(entry, submit);
   });

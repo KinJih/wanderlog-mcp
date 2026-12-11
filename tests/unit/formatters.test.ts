@@ -107,6 +107,26 @@ const mkTransit = (type: string) =>
     confirmationNumber: "CN1",
   }) as unknown as Block;
 
+describe("hotel block formatting", () => {
+  it.each([
+    ["2026-05-03", null, "check-in 2026-05-03", "check-out"],
+    [null, "2026-05-06", "check-out 2026-05-06", "check-in"],
+  ])("renders only the known date for a stay from %s to %s", (checkIn, checkOut, shown, absent) => {
+    const block: Block = {
+      id: 1,
+      type: "place",
+      place: { name: "Garden Hotel", place_id: "garden" },
+      hotel: { checkIn, checkOut, travelerNames: [], confirmationNumber: null },
+    };
+    for (const format of ["concise", "detailed"] as const) {
+      const line = formatBlockLine(block, format);
+      expect(line).toContain(shown);
+      expect(line).not.toContain(absent);
+      expect(line).not.toContain("null");
+    }
+  });
+});
+
 describe("transit block formatting", () => {
   it("renders ferry, bus, train with an icon and route", () => {
     for (const [type, icon] of [

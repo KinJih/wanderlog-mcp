@@ -1,3 +1,4 @@
+// Booking editor registration adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AppContext } from "./context.js";
 import { VERSION } from "./version.js";
@@ -18,6 +19,11 @@ import {
   annotatePlaceInputSchema,
 } from "./tools/annotate-place.js";
 import { addHotel, addHotelDescription, addHotelInputSchema } from "./tools/add-hotel.js";
+import {
+  updateHotel,
+  updateHotelDescription,
+  updateHotelInputSchema,
+} from "./tools/update-hotel.js";
 import { addNote, addNoteDescription, addNoteInputSchema } from "./tools/add-note.js";
 import { addPlace, addPlaceDescription, addPlaceInputSchema } from "./tools/add-place.js";
 import { createTrip, createTripDescription, createTripInputSchema } from "./tools/create-trip.js";
@@ -382,6 +388,16 @@ export function buildServer(ctx: AppContext): McpServer {
       inputSchema: addHotelInputSchema,
     },
     requireAuth(ctx, async (args) => addHotel(ctx, args as Parameters<typeof addHotel>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_update_hotel",
+    {
+      title: "Update a hotel booking in a Wanderlog trip",
+      description: updateHotelDescription,
+      inputSchema: updateHotelInputSchema,
+    },
+    requireAuth(ctx, async (args) => updateHotel(ctx, args as Parameters<typeof updateHotel>[1])),
   );
 
   server.registerTool(

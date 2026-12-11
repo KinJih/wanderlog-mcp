@@ -1,3 +1,4 @@
+// Partial hotel-date formatting adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
 import { formatTime } from "./time.js";
 import { tripForwardingEmail } from "../forwarding-email.js";
 import { deltaToMarkdown } from "../rich-text.js";
@@ -196,12 +197,14 @@ function formatPlaceBlock(block: PlaceBlock, format: ResponseFormat): string | n
   const noteMarkdown = trimNote(deltaToMarkdown(block.text));
   const inlineNote = noteMarkdown.replace(/\s+/g, " ").trim();
   const hasNote = inlineNote.length > 0;
+  const { checkIn, checkOut } = block.hotel ?? {};
+  const hotelDates = [checkIn && `check-in ${checkIn}`, checkOut && `check-out ${checkOut}`].filter(
+    Boolean,
+  );
 
   if (format === "concise") {
     const rating = p.rating ? ` ★${p.rating}` : "";
-    const hotel = block.hotel?.checkIn
-      ? ` (check-in ${block.hotel.checkIn}, out ${block.hotel.checkOut})`
-      : "";
+    const hotel = hotelDates.length ? ` (${hotelDates.join(", ")})` : "";
     const note = hasNote
       ? `\n    📝 ${inlineNote.length > 120 ? `${inlineNote.slice(0, 117)}…` : inlineNote}`
       : "";
@@ -213,8 +216,7 @@ function formatPlaceBlock(block: PlaceBlock, format: ResponseFormat): string | n
   if (p.types?.length) parts.push(`[${p.types.slice(0, 3).join(", ")}]`);
   if (p.formatted_address) parts.push(p.formatted_address);
   if (p.international_phone_number) parts.push(p.international_phone_number);
-  if (block.hotel?.checkIn)
-    parts.push(`check-in ${block.hotel.checkIn} → check-out ${block.hotel.checkOut}`);
+  if (hotelDates.length) parts.push(hotelDates.join(" → "));
   if (block.hotel?.confirmationNumber) parts.push(`conf. ${block.hotel.confirmationNumber}`);
   if (hasNote) {
     parts.push(`📝 ${indentLines(noteMarkdown)}`);
