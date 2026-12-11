@@ -5,6 +5,8 @@ import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import { addHotel } from "../../src/tools/add-hotel.ts";
 import { annotatePlace } from "../../src/tools/annotate-place.ts";
+import { moveBlock } from "../../src/tools/move-block.ts";
+import { reorderPlaces } from "../../src/tools/reorder-places.ts";
 import { submitOp } from "../../src/tools/shared.ts";
 import { ShareDBClient, ShareDBPool, WS_TIMEOUT_MS } from "../../src/transport/sharedb.ts";
 import { isPlaceBlock } from "../../src/types.ts";
@@ -120,6 +122,67 @@ describe("ShareDBClient connection lifecycle", () => {
 
     socket.receive(HS);
     await expect(connected).resolves.toBeUndefined();
+    client.close();
+  });
+
+  it("rejects instead of hanging when the socket closes before the handshake", async () => {
+    const client = new ShareDBClient(config, "tripA");
+    const connected = client.connect();
+    latestSocket().terminate();
+
+    await expect(connected).rejects.toMatchObject({ code: "ws_closed" });
+    expect((client as any).reconnectTimer).toBeUndefined();
+    client.close();
+  });
+
+  it("can retry after a pre-handshake close", async () => {
+    const client = new ShareDBClient(config, "tripA");
+    const first = client.connect();
+    const firstSocket = latestSocket();
+    firstSocket.terminate();
+    await expect(first).rejects.toMatchObject({ code: "ws_closed" });
+
+    const second = client.connect();
+    expect(latestSocket()).not.toBe(firstSocket);
+    completeHandshake(latestSocket());
+    await expect(second).resolves.toBeUndefined();
+    client.close();
+  });
+
+  it.each([
+    [
+      { code: 4001, message: "Too many requests" },
+      { code: "rate_limited", message: "Wanderlog rejected the request (4001): Too many requests" },
+    ],
+    [
+      { a: "hs", error: { message: "Handshake rejected" } },
+      { code: "ws_error", message: "Handshake rejected" },
+    ],
+  ])("surfaces a rejection frame sent in place of the handshake ack", async (frame, error) => {
+    const client = new ShareDBClient(config, "tripA");
+    const connected = client.connect();
+    const socket = latestSocket();
+    socket.open();
+    socket.receive(INIT);
+    expect(socket.sentActions()).toEqual(["hs"]);
+    socket.receive(frame);
+
+    await expect(connected).rejects.toMatchObject(error);
+    expect((client as any).reconnectTimer).toBeUndefined();
+    client.close();
+  });
+
+  it("schedules reconnect when an established socket drops", async () => {
+    const client = new ShareDBClient(config, "tripA");
+    const connected = client.connect();
+    completeHandshake(latestSocket());
+    await connected;
+
+    const closed = vi.fn();
+    client.on("closed", closed);
+    latestSocket().terminate();
+    expect(closed).toHaveBeenCalledWith(1006);
+    expect((client as any).reconnectTimer).toBeDefined();
     client.close();
   });
 
@@ -458,6 +521,131 @@ describe("cache updates across subscriptions", () => {
     socket.receive({ ...remoteFrame, v: 9, op: [{ p: ["title", 4], si: "3" }] });
     expect((await tripCache.get("tripA")).title).toBe("t0123");
   });
+
+  it.each([
+    {
+      name: "one op ahead of the snapshot",
+      beforeAck: [[7, 1, "1"]],
+      snapshot: { v: 7, data: { title: "t" } },
+      title: "t1",
+      version: 8,
+    },
+    {
+      name: "ops received out of version order around the ack",
+      beforeAck: [[8, 2, "2"]],
+      snapshot: { v: 7, data: { title: "t" } },
+      afterAck: [7, 1, "1"],
+      title: "t12",
+      version: 9,
+    },
+    {
+      name: "out-of-order ops with one already included in the snapshot",
+      beforeAck: [
+        [9, 3, "3"],
+        [7, 1, "1"],
+        [8, 2, "2"],
+      ],
+      snapshot: { v: 8, data: { title: "t1" } },
+      title: "t123",
+      version: 10,
+    },
+    {
+      name: "a snapshot newer than all buffered ops",
+      beforeAck: [[7, 1, "1"]],
+      snapshot: { v: 9, data: { title: "t12" } },
+      title: "t12",
+      version: 9,
+    },
+  ] satisfies Array<{
+    name: string;
+    beforeAck: Array<[number, number, string]>;
+    snapshot: { v: number; data: { title: string } };
+    afterAck?: [number, number, string];
+    title: string;
+    version: number;
+  }>)("uses the reconciled version for the first write with $name", async (scenario) => {
+    const mutation = submitOp(ctx, "tripA", async (entry, submit) => {
+      const title = entry.snapshot.title;
+      expect(title).toBe(scenario.title);
+      expect(entry.version).toBe(scenario.version);
+      expect(entry.client.version).toBe(entry.version);
+      await submit([{ p: ["title", title.length], si: "!" }]);
+      return entry.snapshot.title;
+    });
+    const assertion = expect(mutation).resolves.toBe(`${scenario.title}!`);
+    const socket = await openSubscription();
+    function receiveRemote([v, index, si]: [number, number, string]) {
+      socket.receive({ ...remoteFrame, v, op: [{ p: ["title", index], si }] });
+    }
+    scenario.beforeAck.forEach(receiveRemote);
+    socket.receive({ ...SUBSCRIBE_ACK, data: scenario.snapshot });
+    if (scenario.afterAck) receiveRemote(scenario.afterAck);
+
+    await flush();
+    const write = socket.sent.at(-1)!;
+    expect(write).toMatchObject({
+      a: "op",
+      v: scenario.version,
+      op: [{ p: ["title", scenario.title.length], si: "!" }],
+    });
+    socket.receive({ ...remoteFrame, src: "sess", seq: write.seq, v: scenario.version });
+    await assertion;
+  });
+
+  it.each(["place position", "relative block position"] as const)(
+    "verifies a saved move by ID after a refetch for %s",
+    async (destination) => {
+      const trip = structuredClone(queenstownTrip);
+      const section = trip.itinerary.sections[2]!;
+      const gardens = section.blocks[0]!;
+      const museum = { id: 1, type: "place" as const, place: { name: "Museum" } };
+      section.blocks.push(museum);
+
+      const mutation =
+        destination === "place position"
+          ? reorderPlaces(ctx, {
+              trip_key: "tripA",
+              section: section.heading,
+              place_ref: "Queenstown Gardens",
+              position: 2,
+            })
+          : moveBlock(ctx, {
+              trip_key: "tripA",
+              block: "Queenstown Gardens",
+              after: "Museum",
+            });
+      const socket = await openSubscription();
+      socket.receive({ ...SUBSCRIBE_ACK, data: { v: 7, data: trip } });
+      await flush();
+      const write = socket.sent.at(-1)!;
+      const move = { p: ["itinerary", "sections", 2, "blocks", 0], lm: 1 };
+      expect(write).toMatchObject({ a: "op", v: 7, op: [move] });
+
+      const withMove = applyOp(trip, [move]);
+      if (destination === "place position") {
+        withMove.itinerary.sections.unshift({ ...section, id: 2, heading: "New list", blocks: [] });
+      } else {
+        withMove.itinerary.sections[2]!.blocks.unshift({
+          id: 2,
+          type: "note",
+          text: { ops: [{ insert: "New note" }] },
+        });
+      }
+      socket.receive({ ...remoteFrame, src: "sess", seq: write.seq, v: 8 });
+      const replacement = await openSubscription();
+      replacement.receive({ ...SUBSCRIBE_ACK, data: { v: 9, data: withMove } });
+
+      const result = await mutation;
+      expect(result.isError).toBeUndefined();
+      const position = destination === "place position" ? 2 : 3;
+      expect(result.content[0]!.text).toContain(`position ${position}`);
+      const refreshed = await tripCache.get("tripA");
+      const movedSection = refreshed.itinerary.sections.find(
+        (current) => current.id === section.id,
+      );
+      expect(movedSection?.blocks[position - 1]).toEqual(gardens);
+    },
+  );
 
   it("reads the live replacement entry when preparing a second batch", async () => {
     const read = tripCache.getEntry("tripA");

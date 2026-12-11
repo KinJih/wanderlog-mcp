@@ -74,7 +74,7 @@ export class TripCache {
         pendingOps.push({ ops, version });
         return;
       }
-      if (this.entries.get(tripKey) !== entry) return;
+      if (this.entries.get(tripKey) !== entry || version <= entry.version) return;
       try {
         entry.snapshot = applyOp(entry.snapshot, ops);
         entry.version = version;
@@ -103,6 +103,7 @@ export class TripCache {
       }
 
       let version = client.snapshotVersion;
+      pendingOps.sort((left, right) => left.version - right.version);
       for (const pending of pendingOps) {
         if (pending.version <= version) continue;
         snapshot = applyOp(snapshot, pending.ops);

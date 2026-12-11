@@ -73,6 +73,7 @@ export class ShareDBClient extends EventEmitter {
     resolve: (snapshot: TripPlan) => void;
     reject: (err: Error) => void;
     timer: NodeJS.Timeout;
+    remoteVersion: number;
   };
   private readonly pendingOps = new Map<
     number,
@@ -312,9 +313,11 @@ export class ShareDBClient extends EventEmitter {
           pending.reject(new WanderlogError("Subscribe ack missing snapshot", "subscribe_failed"));
           return;
         }
-        // An op can arrive before the subscribe promise resumes.
+        // Remote ops can arrive before the snapshot. Keep its version
+        // separate from the version reached by those ops.
         this.snapshot = frame.data.data;
-        this._snapshotVersion = this._version = frame.data.v;
+        this._snapshotVersion = frame.data.v;
+        this._version = Math.max(this._snapshotVersion, pending.remoteVersion);
         this.subscribed = true;
         pending.resolve(this.snapshot);
       }
@@ -342,8 +345,18 @@ export class ShareDBClient extends EventEmitter {
     }
 
     if (frame.op && frame.op.length > 0) {
-      this._version = frame.v + 1;
-      this.emit("remoteOp", frame.op, this._version);
+      const version = frame.v + 1;
+      if (this.subscribePending) {
+        this.subscribePending.remoteVersion = Math.max(
+          this.subscribePending.remoteVersion,
+          version,
+        );
+      } else if (this.subscribed) {
+        this._version = Math.max(this._version, version);
+      } else {
+        return;
+      }
+      this.emit("remoteOp", frame.op, version);
     }
   }
 
@@ -434,7 +447,7 @@ export class ShareDBClient extends EventEmitter {
           reject(new WanderlogError("Subscribe timeout", "subscribe_timeout"));
         }
       }, this.timeoutMs);
-      const pending = { resolve, reject, timer };
+      const pending = { resolve, reject, timer, remoteVersion: 0 };
       this.subscribePending = pending;
       try {
         this.send({ a: "s", c: "TripPlans", d: this.tripKey });

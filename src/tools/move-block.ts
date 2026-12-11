@@ -193,19 +193,20 @@ function buildMove(
       const section = snapshot.itinerary.sections.find(
         (candidate) => candidate.id === source.section.id,
       );
-      const movedBlock = section?.blocks[destinationIndex];
-      if (
-        !movedBlock ||
-        movedBlock.id !== originalBlock.id ||
-        !isDeepStrictEqual(movedBlock, originalBlock)
-      ) {
+      const blocks = section?.blocks ?? [];
+      const movedIndex = blocks.findIndex((block) => block.id === originalBlock.id);
+      const movedBlock = blocks[movedIndex];
+      const atDestination = target
+        ? blocks[movedIndex + (relation === "before" ? 1 : -1)]?.id === target.block.id
+        : movedIndex === destinationIndex;
+      if (!movedBlock || !atDestination || !isDeepStrictEqual(movedBlock, originalBlock)) {
         throw new WanderlogError(
           `The move was accepted but could not be verified. It may have been applied; refresh "${trip.title}" before retrying.`,
           "move_verification_failed",
           "Use wanderlog_get_trip to inspect the current itinerary order before making another move.",
         );
       }
-      return outcome;
+      return { ...outcome, toPosition: movedIndex + 1 };
     },
   };
 }
