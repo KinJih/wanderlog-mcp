@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Refresh the trip cache after a write overlaps with a collaborator's change, so later edits target the correct itinerary blocks.
+
 ## [0.4.0] - 2026-12-10
 
 First release of the community fork, [KinJih/wanderlog-mcp](https://github.com/KinJih/wanderlog-mcp). It collects everything added on top of upstream [shaikhspeare/wanderlog-mcp](https://github.com/shaikhspeare/wanderlog-mcp) 0.3.2.

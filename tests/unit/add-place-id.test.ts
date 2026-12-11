@@ -17,6 +17,14 @@ function makeFakeContext(
   const failIfCalled = async () => {
     throw new Error("searchPlacesAutocomplete should not be called when place_id is given");
   };
+  const client = {
+    isSubscribed: true,
+    version: 1,
+    async submit(ops: Json0Op[]) {
+      submittedOps.push(ops);
+      this.version++;
+    },
+  };
   const ctx = {
     userId: 3656632,
     rest: {
@@ -27,15 +35,7 @@ function makeFakeContext(
       }),
       getPlacePhotos: async () => [],
     },
-    pool: {
-      get: () => ({
-        isSubscribed: true,
-        version: 1,
-        async submit(ops: Json0Op[]) {
-          submittedOps.push(ops);
-        },
-      }),
-    },
+    pool: { get: () => client },
     tripCache: {
       getEntry: async () => entry,
       applyLocalOp: (_key: string, ops: Json0Op[], version: number) => {

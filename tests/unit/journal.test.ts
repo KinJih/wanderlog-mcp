@@ -28,6 +28,14 @@ function makeFakeContext(
     version: 1,
     geos: [{ id: 1, name: "Fukuoka", latitude: 33.59, longitude: 130.4 }],
   };
+  const client = {
+    isSubscribed: true,
+    version: 1,
+    async submit(ops: Json0Op[]) {
+      submittedOps.push(ops);
+      this.version++;
+    },
+  };
   const ctx = {
     userId: 555,
     rest: {
@@ -36,15 +44,7 @@ function makeFakeContext(
       getPlaceDetails:
         rest.getPlaceDetails ?? (async (id: string) => ({ name: "New Place", place_id: id })),
     },
-    pool: {
-      get: () => ({
-        isSubscribed: true,
-        version: 1,
-        async submit(ops: Json0Op[]) {
-          submittedOps.push(ops);
-        },
-      }),
-    },
+    pool: { get: () => client },
     tripCache: {
       get: async () => entry.snapshot,
       getEntry: async () => entry,

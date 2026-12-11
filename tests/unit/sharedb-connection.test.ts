@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ws from "ws";
-import { ShareDBClient, WS_TIMEOUT_MS } from "../../src/transport/sharedb.ts";
+import { TripCache } from "../../src/cache/trip-cache.ts";
+import type { AppContext } from "../../src/context.ts";
+import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
+import { addHotel } from "../../src/tools/add-hotel.ts";
+import { annotatePlace } from "../../src/tools/annotate-place.ts";
+import { ShareDBClient, ShareDBPool, WS_TIMEOUT_MS } from "../../src/transport/sharedb.ts";
+import { isPlaceBlock } from "../../src/types.ts";
+import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
 
 vi.mock("ws", async () => {
   const { EventEmitter } = await import("node:events");
@@ -241,5 +248,161 @@ describe("ShareDBClient connection lifecycle", () => {
     socket.receive(SUBSCRIBE_ACK);
     await expect(Promise.all([a, b])).resolves.toEqual([{ title: "t" }, { title: "t" }]);
     client.close();
+  });
+});
+
+describe("hotel writes through the live trip cache", () => {
+  const hotelsPath = ["itinerary", "sections", 1, "blocks"];
+  const args = {
+    trip_key: "tripA",
+    hotel: "Beta",
+    check_in: "2026-05-03",
+    check_out: "2026-05-04",
+  };
+  const opFrame = { a: "op", c: "TripPlans", d: "tripA" };
+  let pool: ShareDBPool;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeWebSocket.instances = [];
+    pool = new ShareDBPool({ ...config, cookieHeader: "connect.sid=test" });
+  });
+
+  afterEach(() => {
+    pool.closeAll();
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ["prepend before ack", 2, 2],
+    ["prepend delivered after transformed ack", 2, 2],
+    ["rename before ack", 1, 2],
+    ["subscription closes after ack", 1, 2],
+    ["prepend committed after ack", 2, 1],
+    ["no concurrent change", 1, 1],
+  ] as const)("%s", async (scenario, betaIndex, subscriptions) => {
+    let server = structuredClone(queenstownTrip);
+    let version = 7;
+    const alpha = server.itinerary.sections[1]!.blocks.filter(isPlaceBlock)[0]!;
+    alpha.place.name = "Alpha";
+    const rest = {
+      getTripWithResources: vi.fn(async () => ({ geos: [] })),
+      searchPlacesAutocomplete: async () => [{ place_id: "beta" }],
+      getPlaceDetails: async () => ({ ...alpha.place, name: "Beta", place_id: "beta" }),
+      getPlacePhotos: async () => [],
+    };
+    const tripCache = new TripCache(rest as unknown as AppContext["rest"], pool);
+    const replay = vi.spyOn(tripCache, "applyLocalOp");
+    const ctx = { pool, tripCache, rest, userId: 1 } as unknown as AppContext;
+
+    async function subscribe(socket: FakeSocket) {
+      completeHandshake(socket);
+      await flush();
+      expect(socket.sentActions().at(-1)).toBe("s");
+      socket.receive({ ...SUBSCRIBE_ACK, data: { v: version, data: server } });
+      await flush();
+    }
+
+    function commit(ops: Json0Op[]) {
+      server = applyOp(server, ops);
+      return { ...opFrame, v: version++, op: ops };
+    }
+
+    const warm = tripCache.getEntry("tripA");
+    await flush();
+    const socket = latestSocket();
+    await subscribe(socket);
+    const entry = await warm;
+    const remoteOp = vi.fn();
+    entry.client.on("remoteOp", remoteOp);
+
+    const adding = addHotel(ctx, args);
+    await flush();
+    const insert = socket.sent.at(-1)!;
+    expect(insert).toMatchObject({ a: "op", v: 7, op: [{ p: [...hotelsPath, 1] }] });
+    const prepend = [
+      {
+        p: [...hotelsPath, 0],
+        li: { ...alpha, id: 42, place: { ...alpha.place, name: "Collaborator Hotel" } },
+      },
+    ];
+    const earlierRemote =
+      scenario === "rename before ack"
+        ? commit([{ p: ["title"], oi: "Renamed trip" }])
+        : scenario === "prepend before ack" ||
+            scenario === "prepend delivered after transformed ack"
+          ? commit(prepend)
+          : undefined;
+    const delayed = scenario === "prepend delivered after transformed ack";
+    if (earlierRemote && !delayed) {
+      socket.receive({ ...earlierRemote, src: "collaborator", seq: insert.seq });
+      expect(entry.version).toBe(8);
+    }
+
+    const inserted = (insert.op as Json0Op[])[0]!;
+    const transformedIndex = earlierRemote && scenario !== "rename before ack" ? 2 : 1;
+    socket.receive({
+      ...commit([{ ...inserted, p: [...hotelsPath, transformedIndex] }]),
+      src: "sess",
+      seq: insert.seq,
+    });
+    expect(remoteOp).toHaveBeenCalledTimes(earlierRemote && !delayed ? 1 : 0);
+    if (delayed) socket.receive({ ...earlierRemote, src: "collaborator", seq: insert.seq });
+    if (scenario === "subscription closes after ack") socket.terminate();
+    await flush();
+
+    const read = tripCache.getEntry("tripA");
+    await flush();
+    if (latestSocket() !== socket) await subscribe(latestSocket());
+    expect((await adding).isError).toBeUndefined();
+    const updated = await read;
+    if (scenario === "prepend committed after ack") {
+      expect(updated.version).toBe(8);
+      socket.receive({ ...commit(prepend), src: "collaborator" });
+    }
+    const versionAfterAdd = updated.version;
+    const replayCountAfterAdd = replay.mock.calls.length;
+    const names = updated.snapshot.itinerary.sections[1]!.blocks.filter(isPlaceBlock).map(
+      (block) => block.place.name,
+    );
+
+    const editing = annotatePlace(ctx, { trip_key: "tripA", place: "Beta", start_time: "09:00" });
+    await flush();
+    const editSocket = latestSocket();
+    const edit = editSocket.sent.at(-1)!;
+    expect(edit.a).toBe("op");
+    const editOp = (edit.op as Json0Op[])[0]!;
+    const blocks = server.itinerary.sections[1]!.blocks;
+    const target = blocks[Number(editOp.p.at(-2))];
+    const targetName = target && isPlaceBlock(target) ? target.place.name : undefined;
+    // A stale version may make the server reject the edit. Only apply edits
+    // which claim to be based on the current server version.
+    if (edit.v === version) {
+      editSocket.receive({ ...commit([editOp]), src: "sess", seq: edit.seq });
+    } else {
+      editSocket.receive({ a: "op", seq: edit.seq, error: "Version mismatch" });
+    }
+    const editResult = await editing;
+    expect({
+      names,
+      betaPath: editOp.p,
+      serverTarget: targetName,
+      error: editResult.isError,
+      versionAfterAdd,
+      replayCountAfterAdd,
+      cacheVersion: updated.version,
+      subscriptions: rest.getTripWithResources.mock.calls.length,
+    }).toEqual({
+      names: betaIndex === 2 ? ["Collaborator Hotel", "Alpha", "Beta"] : ["Alpha", "Beta"],
+      betaPath: [...hotelsPath, betaIndex, "startTime"],
+      serverTarget: "Beta",
+      error: undefined,
+      versionAfterAdd:
+        scenario === "no concurrent change" || scenario === "subscription closes after ack" ? 8 : 9,
+      replayCountAfterAdd: subscriptions === 1 ? 1 : 0,
+      cacheVersion: version,
+      subscriptions,
+    });
+    if (subscriptions === 1) expect(updated).toBe(entry);
   });
 });

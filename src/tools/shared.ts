@@ -48,8 +48,8 @@ async function withSubmitLock<T>(tripKey: string, fn: () => Promise<T>): Promise
  *
  * Rules:
  * - Per-trip mutex: concurrent calls on the same trip serialize automatically.
- * - Each successful batch is applied to the stable entry before `submit` returns.
- * - Ambiguous submit failures and local apply failures invalidate the cache.
+ * - Each successful batch updates the caller's snapshot by local replay or refetch.
+ * - Ambiguous submit failures and cache update failures invalidate the cache.
  * - Confirmed server rejections and callback errors leave the cache intact.
  */
 export async function submitOp<T>(
@@ -59,8 +59,10 @@ export async function submitOp<T>(
 ): Promise<T> {
   return withSubmitLock(tripKey, async () => {
     const entry = await ctx.tripCache.getEntry(tripKey);
-    const client = ctx.pool.get(tripKey);
+    let currentEntry = entry;
+    let client = ctx.pool.get(tripKey);
     const submit = async (ops: Json0Op[]): Promise<void> => {
+      const submittedVersion = client.version;
       try {
         if (!client.isSubscribed) {
           throw new WanderlogError(`Trip ${tripKey} is not subscribed`, "not_subscribed");
@@ -74,7 +76,23 @@ export async function submitOp<T>(
       }
 
       try {
-        ctx.tripCache.applyLocalOp(tripKey, ops, client.version);
+        if (
+          client.isSubscribed &&
+          currentEntry.version === submittedVersion &&
+          client.version === submittedVersion + 1
+        ) {
+          ctx.tripCache.applyLocalOp(tripKey, ops, client.version);
+        } else {
+          // The server may have transformed our op. Refetch so callers can
+          // verify the accepted write against the authoritative snapshot.
+          ctx.tripCache.invalidate(tripKey);
+          currentEntry = await ctx.tripCache.getEntry(tripKey);
+          client = currentEntry.client;
+        }
+        if (currentEntry !== entry) {
+          entry.snapshot = currentEntry.snapshot;
+          entry.version = currentEntry.version;
+        }
       } catch (err) {
         ctx.tripCache.invalidate(tripKey);
         throw err;

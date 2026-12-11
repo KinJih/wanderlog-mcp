@@ -116,8 +116,9 @@ function makeFakeContext(trip: TripPlan): {
     },
     tripCache: {
       getEntry: async () => entry,
-      applyLocalOp: (_tripKey: string, ops: Json0Op[]) => {
+      applyLocalOp: (_tripKey: string, ops: Json0Op[], version: number) => {
         entry.snapshot = applyOp(entry.snapshot, ops);
+        entry.version = version;
       },
       invalidate: () => {},
     },

@@ -76,16 +76,16 @@ function makeFakeContext(trip: TripPlan): {
   const invalidateCount = { value: 0 };
   const entry = { snapshot: structuredClone(trip), version: 1, geos: [] };
 
-  const ctx = {
-    pool: {
-      get: () => ({
-        isSubscribed: true,
-        version: 1,
-        async submit(ops: Json0Op[]) {
-          submittedOps.push(ops);
-        },
-      }),
+  const client = {
+    isSubscribed: true,
+    version: 1,
+    async submit(ops: Json0Op[]) {
+      submittedOps.push(ops);
+      this.version++;
     },
+  };
+  const ctx = {
+    pool: { get: () => client },
     tripCache: {
       get: async () => entry.snapshot,
       getEntry: async () => entry,

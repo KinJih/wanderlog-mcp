@@ -24,16 +24,16 @@ function makeContext(trip: TripPlan) {
   const submittedOps: Json0Op[][] = [];
   let invalidations = 0;
   const entry = { snapshot: structuredClone(trip), version: 1, geos: [] };
-  const ctx = {
-    pool: {
-      get: () => ({
-        isSubscribed: true,
-        version: 1,
-        async submit(ops: Json0Op[]) {
-          submittedOps.push(ops);
-        },
-      }),
+  const client = {
+    isSubscribed: true,
+    version: 1,
+    async submit(ops: Json0Op[]) {
+      submittedOps.push(ops);
+      this.version++;
     },
+  };
+  const ctx = {
+    pool: { get: () => client },
     tripCache: {
       getEntry: async () => entry,
       applyLocalOp: (_key: string, ops: Json0Op[], version: number) => {
