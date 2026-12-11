@@ -339,12 +339,12 @@ export class ShareDBClient extends EventEmitter {
       const pending = this.pendingOps.get(frame.seq!)!;
       this.pendingOps.delete(frame.seq!);
       clearTimeout(pending.timer);
-      this._version = frame.v + 1;
+      this._version = Math.max(this._version, frame.v + 1);
       pending.resolve();
       return;
     }
 
-    if (frame.op && frame.op.length > 0) {
+    if (frame.op) {
       const version = frame.v + 1;
       if (this.subscribePending) {
         this.subscribePending.remoteVersion = Math.max(
@@ -463,10 +463,10 @@ export class ShareDBClient extends EventEmitter {
    * Submit a JSON0 op array to the server. Resolves when the server acks.
    * Throws if not subscribed, if the WebSocket is closed, or on ack timeout.
    *
-   * On successful ack, the local version is bumped to `frame.v + 1`.
+   * On successful ack, the local version advances to at least `frame.v + 1`.
    */
   async submit(ops: Json0Op[]): Promise<void> {
-    if (!this.subscribed) {
+    if (!this.subscribed || this.closedByUser) {
       throw new WanderlogError("Cannot submit op before subscribing to the trip", "not_subscribed");
     }
     if (ops.length === 0) {
@@ -503,16 +503,19 @@ export class ShareDBClient extends EventEmitter {
         clearTimeout(timer);
         reject(err);
       }
+    }).finally(() => {
+      if (this.closedByUser && this.subscribed && this.pendingOps.size === 0) this.close();
     });
   }
 
-  close(): void {
+  close(options?: { waitForPendingSubmits?: boolean }): void {
     this.closedByUser = true;
-    this.subscribed = false;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = undefined;
     }
+    if (options?.waitForPendingSubmits && this.pendingOps.size > 0) return;
+    this.subscribed = false;
     this.failAllPending(new WanderlogError("Client closed", "ws_closed"));
     this.ws?.close();
   }
@@ -541,12 +544,16 @@ export class ShareDBPool {
     return this.clients.has(tripKey);
   }
 
-  evict(tripKey: string, expectedClient?: ShareDBClient): boolean {
+  evict(
+    tripKey: string,
+    expectedClient?: ShareDBClient,
+    options?: { waitForPendingSubmits?: boolean },
+  ): boolean {
     const client = this.clients.get(tripKey);
     if (!client || (expectedClient && client !== expectedClient)) return false;
 
     this.clients.delete(tripKey);
-    client.close();
+    client.close(options);
     return true;
   }
 

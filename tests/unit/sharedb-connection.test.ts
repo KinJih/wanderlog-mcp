@@ -523,6 +523,65 @@ describe("cache updates across subscriptions", () => {
     expect((await tripCache.get("tripA")).title).toBe("t0123");
   });
 
+  it("refreshes concurrent reads and preserves a pending write when a later remote op arrives first", async () => {
+    const warm = tripCache.getEntry("tripA");
+    const socket = await openSubscription();
+    const snapshot = structuredClone(queenstownTrip);
+    socket.receive({ ...SUBSCRIBE_ACK, data: { v: 7, data: snapshot } });
+    const entry = await warm;
+    const replay = vi.spyOn(tripCache, "applyLocalOp");
+    const blocks = snapshot.itinerary.sections[1]!.blocks;
+    const ops: Json0Op[] = [
+      { p: ["itinerary", "sections", 1, "blocks", blocks.length], li: { ...blocks[0], id: 42 } },
+    ];
+    const writing = submitOp(ctx, "tripA", async (lockedEntry, submit) => {
+      await submit(ops);
+      return lockedEntry.snapshot;
+    });
+    void writing.catch(() => {});
+    await flush();
+    const write = socket.sent.at(-1)!;
+    expect(write).toMatchObject({ a: "op", v: 7, op: ops });
+
+    const remoteOps = [{ p: ["title"], oi: "Collaborator title" }];
+    const updated = applyOp(applyOp(snapshot, ops), remoteOps);
+    socket.receive({ ...remoteFrame, v: 8, op: remoteOps });
+    expect(entry.client.isSubscribed).toBe(true);
+
+    const read = tripCache.getEntry("tripA");
+    const replacement = await openSubscription();
+    expect(replacement).not.toBe(socket);
+    replacement.receive({ ...SUBSCRIBE_ACK, data: { v: 9, data: updated } });
+    const refreshed = await read;
+    expect(refreshed.snapshot).toEqual(updated);
+    expect(refreshed.version).toBe(9);
+
+    socket.receive({ ...remoteFrame, src: "sess", seq: write.seq, v: 7 });
+    expect(await writing).toEqual(updated);
+    expect(entry.client.version).toBe(9);
+    expect(entry.client.isSubscribed).toBe(false);
+    expect(replay).not.toHaveBeenCalled();
+    expect(await tripCache.getEntry("tripA")).toBe(refreshed);
+  });
+
+  it("tracks empty remote ops before and after the subscribe ack", async () => {
+    const read = tripCache.getEntry("tripA");
+    const socket = await openSubscription();
+    socket.receive({ ...remoteFrame, v: 7, op: [] });
+    socket.receive(SUBSCRIBE_ACK);
+    const entry = await read;
+    expect(entry.snapshot.title).toBe("t");
+    expect(entry.version).toBe(8);
+    expect(entry.client.version).toBe(8);
+
+    socket.receive({ ...remoteFrame, v: 8, op: [] });
+    socket.receive({ ...remoteFrame, v: 9, op: [{ p: ["title", 1], si: "1" }] });
+    expect(entry.version).toBe(10);
+    expect(entry.client.version).toBe(10);
+    expect(entry.snapshot.title).toBe("t1");
+    expect(await tripCache.getEntry("tripA")).toBe(entry);
+  });
+
   it.each(["buffered", "live"] as const)(
     "refetches on the next access after a gap in %s remote ops",
     async (delivery) => {

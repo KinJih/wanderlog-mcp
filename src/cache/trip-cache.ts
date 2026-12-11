@@ -76,11 +76,12 @@ export class TripCache {
       }
       if (this.entries.get(tripKey) !== entry || version <= entry.version) return;
       if (version !== entry.version + 1) {
-        this.deleteEntry(tripKey);
+        // The missing version may belong to our still-pending write.
+        this.deleteEntry(tripKey, { waitForPendingSubmits: true });
         return;
       }
       try {
-        entry.snapshot = applyOp(entry.snapshot, ops);
+        if (ops.length > 0) entry.snapshot = applyOp(entry.snapshot, ops);
         entry.version = version;
       } catch {
         this.deleteEntry(tripKey);
@@ -116,7 +117,7 @@ export class TripCache {
             "version_gap",
           );
         }
-        snapshot = applyOp(snapshot, pending.ops);
+        if (pending.ops.length > 0) snapshot = applyOp(snapshot, pending.ops);
         version = pending.version;
       }
       pendingOps.length = 0;
@@ -150,16 +151,17 @@ export class TripCache {
     entry.version = newVersion;
   }
 
-  private deleteEntry(tripKey: string): void {
+  private deleteEntry(tripKey: string, options?: { waitForPendingSubmits?: boolean }): void {
     const entry = this.entries.get(tripKey);
     if (!entry) return;
     entry.client.off("remoteOp", entry.remoteOpListener);
     entry.client.off("closed", entry.closedListener);
     this.entries.delete(tripKey);
-    this.pool.evict(tripKey, entry.client);
+    this.pool.evict(tripKey, entry.client, options);
   }
 
-  invalidate(tripKey: string): void {
+  invalidate(tripKey: string, expectedClient?: ShareDBClient): void {
+    if (expectedClient && this.entries.get(tripKey)?.client !== expectedClient) return;
     this.deleteEntry(tripKey);
   }
 

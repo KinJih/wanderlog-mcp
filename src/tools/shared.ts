@@ -93,7 +93,7 @@ export async function submitOp<T>(
 
       // The server may have transformed our op. Refetch so callers can
       // verify the accepted write against the authoritative snapshot.
-      ctx.tripCache.invalidate(tripKey);
+      ctx.tripCache.invalidate(tripKey, client);
       try {
         currentEntry = await ctx.tripCache.getEntry(tripKey);
         client = currentEntry.client;
