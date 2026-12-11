@@ -101,6 +101,34 @@ it("verifies the original ID after a concurrent move", async () => {
   expect(result.content[0]!.text).toContain("write could not be verified");
 });
 
+it("refuses to update a hotel whose ID is shared by a non-booking block", async () => {
+  const { ctx, entry, submit } = setup();
+  entry.snapshot.itinerary.sections[1]!.blocks.push({
+    id: original.id,
+    type: "place",
+    place: place("Museum"),
+  });
+
+  const result = await updateHotel(ctx, { ...args, confirmation_number: "NEW" });
+
+  expect(result.isError).toBe(true);
+  expect(result.content[0]!.text).toContain("block ID 123 is shared by multiple blocks");
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it("invalidates the cache when a duplicate hotel ID appears after submission", async () => {
+  const { ctx, cache, refreshAfterSubmit } = setup();
+  refreshAfterSubmit((saved) => {
+    saved.itinerary.sections[1]!.blocks.push(structuredClone(original));
+  });
+
+  const result = await updateHotel(ctx, { ...args, confirmation_number: "NEW" });
+
+  expect(result.isError).toBe(true);
+  expect(result.content[0]!.text).toContain("write could not be verified");
+  expect(cache.invalidate).toHaveBeenCalledTimes(2);
+});
+
 it("reports a conflicting checkout date introduced during submission", async () => {
   const { ctx, refreshAfterSubmit } = setup();
   refreshAfterSubmit((saved) => {

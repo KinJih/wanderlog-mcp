@@ -4,14 +4,14 @@ import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import { resolveBookingRef } from "../resolvers/booking-ref.js";
 import { isTransitBlock, type TransitEndpoint } from "../types.js";
-import { changedFields, patchObject, setField } from "./bookings-shared.js";
 import {
-  findBlockById,
-  isValidDate,
-  resolveEndpointPlace,
-  submitOp,
-  validateChronology,
-} from "./shared.js";
+  changedFields,
+  findBookingBlocksById,
+  findBookingWriteTarget,
+  patchObject,
+  setField,
+} from "./bookings-shared.js";
+import { isValidDate, resolveEndpointPlace, submitOp, validateChronology } from "./shared.js";
 
 const TIME_REGEX = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "must be YYYY-MM-DD");
@@ -22,7 +22,7 @@ export const updateTransitInputSchema = {
   transit: z
     .string()
     .describe(
-      "Exact departure or arrival station name or exact route (e.g. 'Taipei -> Banqiao'), ignoring case and extra whitespace. Also accepts a 1-based list index (e.g. 2 or #2) or id:<id>. Ambiguity errors list indices.",
+      "Exact departure or arrival station name or exact route (e.g. 'Taipei -> Banqiao'), ignoring case and extra whitespace. Also accepts a 1-based index in trip listing order (e.g. #2) or id:<id>. A bare number can also match a station name.",
     ),
   carrier: z.string().min(1).optional().describe("New operator name."),
   from: z.string().min(1).optional().describe("New departure station, resolved near the trip."),
@@ -40,7 +40,7 @@ export const updateTransitInputSchema = {
 
 export const updateTransitDescription = `
 Updates an existing ferry, bus, or train leg selected by exact station name, exact route
-(departure -> arrival), 1-based list index, or id:<id>. Ambiguity errors list the matching legs
+(departure -> arrival), 1-based index in trip listing order, or id:<id>. Ambiguity errors list the matching legs
 with their indices. Supply at least one edit to the operator, stations, schedule, or booking
 reference. Only supplied fields change. Use the actual arrival date for overnight trips.
 Check the returned station names against the intended route.
@@ -123,6 +123,7 @@ export async function updateTransit(ctx: AppContext, args: Args): Promise<ToolRe
     if (from !== undefined || to !== undefined) {
       const { snapshot, geos } = await ctx.tripCache.getEntry(trip_key);
       pinnedId = resolveBookingRef(snapshot, transit, "transit").block.id;
+      findBookingWriteTarget(snapshot, pinnedId);
       [fromPlace, toPlace] = await Promise.all([
         from === undefined ? undefined : resolveEndpointPlace(ctx, snapshot, geos, from),
         to === undefined ? undefined : resolveEndpointPlace(ctx, snapshot, geos, to),
@@ -135,14 +136,11 @@ export async function updateTransit(ctx: AppContext, args: Args): Promise<ToolRe
     const fields = { carrier, confirmationNumber: clearCode ? undefined : confirmation_number };
 
     const text = await submitOp(ctx, trip_key, async (entry, submit) => {
-      const target =
-        pinnedId === undefined
-          ? resolveBookingRef(entry.snapshot, transit, "transit")
-          : findBlockById(entry.snapshot, pinnedId);
+      const blockId = pinnedId ?? resolveBookingRef(entry.snapshot, transit, "transit").block.id;
+      const target = findBookingWriteTarget(entry.snapshot, blockId);
       if (!target || !isTransitBlock(target.block))
         throw new WanderlogError("Transit booking moved or was removed", "stale_target");
       const { sectionIndex, blockIndex, block } = target;
-      const blockId = block.id;
 
       if (editsSchedule) {
         const storedDepart = storedSchedule(block.depart);
@@ -175,7 +173,8 @@ export async function updateTransit(ctx: AppContext, args: Args): Promise<ToolRe
       let updated = block;
       if (ops.length > 0) {
         const snapshot = await submit(ops, { refreshOnVersionChange: true });
-        const current = findBlockById(snapshot, blockId)?.block;
+        const [match, duplicate] = findBookingBlocksById(snapshot, blockId);
+        const current = duplicate ? undefined : match?.block;
         if (editsSchedule && current && isTransitBlock(current)) {
           try {
             validateSchedule(

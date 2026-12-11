@@ -4,8 +4,14 @@ import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import { resolveBookingRef } from "../resolvers/booking-ref.js";
 import { isPlaceBlock } from "../types.js";
-import { changedFields, patchObject, setField } from "./bookings-shared.js";
-import { assertBlockAtPath, findBlockById, isValidDate, submitOp } from "./shared.js";
+import {
+  changedFields,
+  findBookingBlocksById,
+  findBookingWriteTarget,
+  patchObject,
+  setField,
+} from "./bookings-shared.js";
+import { isValidDate, submitOp } from "./shared.js";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "must be YYYY-MM-DD");
 
@@ -14,7 +20,7 @@ export const updateHotelInputSchema = {
   hotel: z
     .string()
     .describe(
-      "Exact hotel place name (ignoring case and extra whitespace), 1-based list index (e.g. 2 or #2), or id:<id>. Ambiguity errors list indices.",
+      "Exact hotel place name (ignoring case and extra whitespace), 1-based index in trip listing order (e.g. #2), or id:<id>. A bare number can also match a name.",
     ),
   check_in: date.optional().describe("New check-in date, YYYY-MM-DD."),
   check_out: date.optional().describe("New check-out date, YYYY-MM-DD."),
@@ -29,7 +35,7 @@ export const updateHotelInputSchema = {
 };
 
 export const updateHotelDescription = `
-Updates an existing hotel booking selected by exact hotel name, 1-based list index, or id:<id>.
+Updates an existing hotel booking selected by exact hotel name, 1-based index in trip listing order, or id:<id>.
 Ambiguity errors list the matching bookings with their indices. Supply at least one edit to the
 check-in or check-out date, confirmation number, or guest list. Only supplied fields change.
 Check-out must be after check-in when both dates are known.
@@ -72,15 +78,11 @@ export async function updateHotel(ctx: AppContext, args: Args): Promise<ToolResu
     }
 
     const text = await submitOp(ctx, trip_key, async (entry, submit) => {
-      const {
-        sectionIndex,
-        blockIndex,
-        block: match,
-      } = resolveBookingRef(entry.snapshot, hotel, "hotel");
-      const blockId = match.id;
-      const block = assertBlockAtPath(entry.snapshot, sectionIndex, blockIndex, blockId);
-      if (!isPlaceBlock(block))
+      const blockId = resolveBookingRef(entry.snapshot, hotel, "hotel").block.id;
+      const target = findBookingWriteTarget(entry.snapshot, blockId);
+      if (!target || !isPlaceBlock(target.block))
         throw new WanderlogError("Hotel booking moved or was removed", "stale_target");
+      const { sectionIndex, blockIndex, block } = target;
 
       if (editsDates) {
         const checkIn = check_in ?? block.hotel?.checkIn;
@@ -109,7 +111,8 @@ export async function updateHotel(ctx: AppContext, args: Args): Promise<ToolResu
         return `${block.place.name} already has those details. No changes made.`;
 
       const snapshot = await submit(ops, { refreshOnVersionChange: true });
-      const current = findBlockById(snapshot, blockId)?.block;
+      const [match, duplicate] = findBookingBlocksById(snapshot, blockId);
+      const current = duplicate ? undefined : match?.block;
       if (editsDates && current && isPlaceBlock(current)) {
         const { checkIn, checkOut } = current.hotel ?? {};
         if (checkIn && checkOut && checkOut <= checkIn) {

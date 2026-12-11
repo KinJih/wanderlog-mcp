@@ -108,6 +108,8 @@ and a ryokan in Shinjuku."
 | `wanderlog_edit_journal`              | Edit a journal stop's title, text, or date/time (or the journal summary)                                        |
 | `wanderlog_remove_journal`            | Remove a journal stop by title (with an optional date filter)                                                   |
 
+Hotel and transit edits number each booking type separately in the order shown by `wanderlog_get_trip`. Use `#2` to select the second booking of that type. A bare number can also match an exact name.
+
 ### Managing custom lists
 
 Custom sections are undated lists outside Wanderlog's protected default/system sections.

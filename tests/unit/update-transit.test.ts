@@ -146,6 +146,44 @@ it.each([true, false])(
   },
 );
 
+it.each(["before editing", "during station lookup"] as const)(
+  "refuses to update a transit booking when a duplicate ID appears %s",
+  async (timing) => {
+    const { ctx, entry, rest, submit } = setup(original);
+    const addDuplicate = () => {
+      entry.snapshot.itinerary.sections[0]!.blocks.push(structuredClone(original));
+    };
+    const from = timing === "during station lookup" ? "New Central" : undefined;
+    if (from) {
+      rest.getPlaceDetails.mockImplementationOnce(async (name) => {
+        addDuplicate();
+        return place(name);
+      });
+    } else {
+      addDuplicate();
+    }
+
+    const result = await updateTransit(ctx, { ...args, from, carrier: "New Rail" });
+
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain("block ID 123 is shared by multiple blocks");
+    expect(submit).not.toHaveBeenCalled();
+  },
+);
+
+it("invalidates the cache when a duplicate transit ID appears after submission", async () => {
+  const { ctx, cache, refreshAfterSubmit } = setup(original);
+  refreshAfterSubmit((saved) => {
+    saved.itinerary.sections[1]!.blocks.push(structuredClone(original));
+  });
+
+  const result = await updateTransit(ctx, { ...args, carrier: "New Rail" });
+
+  expect(result.isError).toBe(true);
+  expect(result.content[0]!.text).toContain("write could not be verified");
+  expect(cache.invalidate).toHaveBeenCalledTimes(2);
+});
+
 it("verifies a moved booking by ID after submission", async () => {
   const { ctx, refreshAfterSubmit } = setup(original);
   refreshAfterSubmit((saved) => {

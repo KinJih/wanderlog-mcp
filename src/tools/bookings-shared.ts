@@ -1,8 +1,31 @@
 // Ported from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
 import { isDeepStrictEqual } from "node:util";
+import { WanderlogError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
+import type { Block, TripPlan } from "../types.js";
 
 type Path = Json0Op["p"];
+
+export function findBookingBlocksById(trip: TripPlan, blockId: number) {
+  const matches: Array<{ sectionIndex: number; blockIndex: number; block: Block }> = [];
+  trip.itinerary.sections.forEach((section, sectionIndex) => {
+    section.blocks.forEach((block, blockIndex) => {
+      if (block.id === blockId) matches.push({ sectionIndex, blockIndex, block });
+    });
+  });
+  return matches;
+}
+
+export function findBookingWriteTarget(trip: TripPlan, blockId: number) {
+  const [target, duplicate] = findBookingBlocksById(trip, blockId);
+  if (duplicate) {
+    throw new WanderlogError(
+      `Cannot edit booking: block ID ${blockId} is shared by multiple blocks in this trip.`,
+      "duplicate_block_id",
+    );
+  }
+  return target;
+}
 
 /** Replace an existing key or insert a missing one. */
 export function setField(path: Path, oldValue: unknown, newValue: unknown): Json0Op {

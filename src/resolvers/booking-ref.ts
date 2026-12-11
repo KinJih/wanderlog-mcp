@@ -12,13 +12,12 @@ type BookingMatch = {
 };
 
 type BookingCandidate = BookingMatch & {
-  date: string;
   names: string[];
   route?: { from: string; to: string };
 };
 
 function normalize(text: string): string {
-  return text.normalize("NFKC").toLowerCase().trim().replace(/\s+/g, " ");
+  return text.toLowerCase().trim().replace(/\s+/g, " ");
 }
 
 function describe(block: PlaceBlock | TransitBlock): Omit<BookingCandidate, keyof BookingMatch> & {
@@ -29,7 +28,6 @@ function describe(block: PlaceBlock | TransitBlock): Omit<BookingCandidate, keyo
     const range = [checkIn, checkOut].filter(Boolean).join(" -> ");
     return {
       label: `hotel ${block.place.name} (${range || "date unavailable"})`,
-      date: checkIn || checkOut || "",
       names: [normalize(block.place.name)],
     };
   }
@@ -44,7 +42,6 @@ function describe(block: PlaceBlock | TransitBlock): Omit<BookingCandidate, keyo
   const service = [block.type, block.carrier].filter(Boolean).join(" ");
   return {
     label: `${service} ${departure || "?"} -> ${arrival || "?"} (${when || "date unavailable"})`,
-    date,
     names: [from, to],
     route: from && to ? { from, to } : undefined,
   };
@@ -60,10 +57,7 @@ function listBookings(trip: TripPlan, kind: BookingKind) {
       if (transit || hotel) bookings.push({ sectionIndex, blockIndex, block, ...describe(block) });
     });
   });
-  // Stable sort preserves document order for bookings on the same date.
-  return bookings
-    .sort((a, b) => Number(!a.date) - Number(!b.date) || a.date.localeCompare(b.date))
-    .map((booking, index) => ({ ...booking, index: index + 1 }));
+  return bookings.map((booking, index) => ({ ...booking, index: index + 1 }));
 }
 
 function formatBookings(bookings: ReturnType<typeof listBookings>): string {
@@ -80,14 +74,16 @@ function matchesRoute(ref: string, route: BookingCandidate["route"]): boolean {
 }
 
 export function resolveBookingRef(trip: TripPlan, ref: string, kind: BookingKind): BookingMatch {
-  const normalized = normalize(ref);
+  const trimmed = ref.trim();
+  const normalized = normalize(trimmed);
   const bookings = listBookings(trip, kind);
   const kindLabel = kind === "transit" ? "transit booking" : "hotel";
-  const index = /^#?(\d+)$/.exec(normalized);
-  const id = /^id:(-?\d+)$/.exec(normalized);
+  const index = /^(#?)(\d+)$/.exec(trimmed);
+  const id = /^id:(-?\d+)$/i.exec(trimmed);
   const candidates = bookings.filter((booking) => {
-    if (index) return booking.index === Number(index[1]);
     if (id) return Number.isSafeInteger(Number(id[1])) && booking.block.id === Number(id[1]);
+    if (index && booking.index === Number(index[2])) return true;
+    if (index?.[1] === "#") return false;
     return (
       !!normalized &&
       (booking.names.includes(normalized) || matchesRoute(normalized, booking.route))
@@ -97,7 +93,7 @@ export function resolveBookingRef(trip: TripPlan, ref: string, kind: BookingKind
   if (candidates.length === 1) return candidates[0]!;
   if (candidates.length > 1) {
     throw new WanderlogError(
-      `"${ref}" matches ${candidates.length} ${kindLabel}s. Use the list index or id:<id>.\n${formatBookings(candidates)}`,
+      `"${ref}" matches ${candidates.length} ${kindLabel}s. Use #<index> or id:<id>.\n${formatBookings(candidates)}`,
       "booking_ambiguous",
     );
   }

@@ -46,14 +46,15 @@ const trip = bookingTrip(
 
 it.each([
   ["hotel", "  RIVER \t LODGE ", 81],
-  ["hotel", "2", 80],
-  ["hotel", "id:81", 81],
+  ["hotel", "2", 81],
+  ["hotel", " \t#1 ", 80],
+  ["hotel", " ID:81 ", 81],
   ["transit", "  harbor  PIER ", 92],
   ["transit", "  HARBOR  PIER\t ->  oak  station ", 92],
   ["transit", "Oak Station→Hill Station", 93],
   ["transit", "Lake", 90],
-  ["transit", "#3", 93],
-  ["transit", "4", 90],
+  ["transit", "#3", 92],
+  ["transit", "4", 93],
   ["transit", "id:91", 91],
 ] as const)("selects a %s by %j", (kind, ref, id) => {
   expect(resolveBookingRef(trip, ref, kind).block.id).toBe(id);
@@ -64,22 +65,62 @@ it("lists ambiguous candidates with their original indices and IDs", () => {
     expect.objectContaining({
       code: "booking_ambiguous",
       message: expect.stringMatching(
-        /Use the list index or id:<id>\.\n {2}2\. train .*Hill Station -> Bay .*\[id:91\]\n {2}4\. train .*Bay -> Lake .*\[id:90\]$/,
+        /Use #<index> or id:<id>\.\n {2}1\. train .*Hill Station -> Bay .*\[id:91\]\n {2}2\. train .*Bay -> Lake .*\[id:90\]$/,
       ),
     }),
   );
 });
 
 it.each(["the train", "Hill", "Oak -> Hill Station", "5", "id:80", " \t "])(
-  "lists the transit legs in stable order when %j cannot select one",
+  "lists the transit legs in document order when %j cannot select one",
   (ref) => {
     expect(() => resolveBookingRef(trip, ref, "transit")).toThrow(
       expect.objectContaining({
         code: "booking_not_found",
         message: expect.stringMatching(
-          /\n {2}1\. .*\[id:92\]\n {2}2\. .*\[id:91\]\n {2}3\. .*\[id:93\]\n {2}4\. .*\[id:90\]$/,
+          /\n {2}1\. .*\[id:91\]\n {2}2\. .*\[id:90\]\n {2}3\. .*\[id:92\]\n {2}4\. .*\[id:93\]$/,
         ),
       }),
     );
   },
 );
+
+it.each(["hotel", "transit"] as const)(
+  "checks index and exact name for a numeric %s reference",
+  (kind) => {
+    const numericTrip = bookingTrip({
+      type: kind === "hotel" ? "hotels" : "transit",
+      blocks:
+        kind === "hotel"
+          ? [hotel(81, "2", "2026-12-14"), hotel(82, "River Lodge", "2026-12-13")]
+          : [leg(81, "2", "9"), leg(82, "Bay", "Lake")],
+    });
+    expect(() => resolveBookingRef(numericTrip, " 2 ", kind)).toThrow(
+      expect.objectContaining({
+        code: "booking_ambiguous",
+        message: expect.stringMatching(/\n {2}1\. .*\[id:81\]\n {2}2\. .*\[id:82\]$/),
+      }),
+    );
+    expect(resolveBookingRef(numericTrip, "#2", kind).block.id).toBe(82);
+  },
+);
+
+it("accepts a numeric name alone or when it matches the same booking as the index", () => {
+  const numericTrip = bookingTrip({ type: "transit", blocks: [leg(81, "1", "9")] });
+  expect(resolveBookingRef(numericTrip, "1", "transit").block.id).toBe(81);
+  expect(resolveBookingRef(numericTrip, "9", "transit").block.id).toBe(81);
+});
+
+it("preserves compatibility characters in names and selector syntax", () => {
+  const numericTrip = bookingTrip({
+    type: "hotels",
+    blocks: [hotel(81, "Pine Inn", "2026-12-14"), hotel(82, "①", "2026-12-13")],
+  });
+  expect(resolveBookingRef(numericTrip, " ① ", "hotel").block.id).toBe(82);
+  expect(resolveBookingRef(numericTrip, "1", "hotel").block.id).toBe(81);
+  for (const ref of ["＃1", "ｉｄ:81"]) {
+    expect(() => resolveBookingRef(numericTrip, ref, "hotel")).toThrow(
+      expect.objectContaining({ code: "booking_not_found" }),
+    );
+  }
+});
