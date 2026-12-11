@@ -168,13 +168,17 @@ it("reports a saved write when the post-submit refresh fails", async () => {
   const { ctx, client, cache, submit } = setup();
   submit.mockImplementationOnce(async () => {
     client.version += 2;
+    cache.getEntry.mockRejectedValueOnce(new Error("Could not read the trip"));
   });
-  cache.get.mockRejectedValueOnce(new Error("Could not read the trip"));
 
   const result = await updateHotel(ctx, { ...args, confirmation_number: "NEW" });
 
   expect(result.isError).toBe(true);
-  expect(result.content[0]!.text).toContain("The write was saved but could not be verified");
-  expect(result.content[0]!.text).toMatch(/wanderlog_get_trip .* before retrying/);
+  expect(result.content[0]!.text).toContain(
+    "Wanderlog saved the write, but the updated trip could not be verified.",
+  );
+  expect(result.content[0]!.text).toContain(
+    "Re-read the trip with wanderlog_get_trip before retrying to avoid a duplicate write.",
+  );
   expect(submit).toHaveBeenCalledTimes(1);
 });

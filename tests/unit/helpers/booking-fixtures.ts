@@ -22,11 +22,6 @@ export function bookingTrip(...sections: Array<Pick<Section, "type" | "blocks">>
 }
 
 export function mockBookingContext(trip: TripPlan) {
-  const entry = {
-    snapshot: structuredClone(trip),
-    version: 1,
-    geos: [{ latitude: 25, longitude: 121 }],
-  };
   const client = {
     isSubscribed: true,
     version: 1,
@@ -34,17 +29,24 @@ export function mockBookingContext(trip: TripPlan) {
       client.version += 1;
     }),
   };
+  const entry = {
+    snapshot: structuredClone(trip),
+    version: 1,
+    geos: [{ latitude: 25, longitude: 121 }],
+    client,
+  };
+  let currentEntry = entry;
   const rest = {
     searchPlacesAutocomplete: vi.fn(async ({ input }: { input: string }) => [{ place_id: input }]),
     getPlaceDetails: vi.fn(async (name: string) => place(name)),
     getPlacePhotos: vi.fn(async () => ["test-photo"]),
   };
   const cache = {
-    getEntry: vi.fn(async () => entry),
-    get: vi.fn(async () => entry.snapshot),
+    getEntry: vi.fn(async () => currentEntry),
+    get: vi.fn(async () => currentEntry.snapshot),
     applyLocalOp: vi.fn((_key: string, ops: Json0Op[], version: number) => {
-      entry.snapshot = applyOp(entry.snapshot, ops);
-      entry.version = version;
+      currentEntry.snapshot = applyOp(currentEntry.snapshot, ops);
+      currentEntry.version = version;
     }),
     invalidate: vi.fn(),
   };
@@ -56,10 +58,13 @@ export function mockBookingContext(trip: TripPlan) {
   } as unknown as AppContext;
   function refreshAfterSubmit(change: (saved: TripPlan) => void) {
     client.submit.mockImplementationOnce(async (ops) => {
-      const saved = applyOp(entry.snapshot, ops);
+      const saved = applyOp(currentEntry.snapshot, ops);
       change(saved);
       client.version += 2;
-      cache.get.mockResolvedValueOnce(saved);
+      cache.getEntry.mockImplementationOnce(async () => {
+        currentEntry = { ...currentEntry, snapshot: saved, version: client.version };
+        return currentEntry;
+      });
     });
   }
 
