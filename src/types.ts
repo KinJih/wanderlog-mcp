@@ -1,3 +1,4 @@
+// Booking nullability updates adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
 export type PlaceGeometry = {
   location: { lat: number; lng: number };
 };
@@ -40,7 +41,7 @@ export type PlaceBlock = {
   type: "place";
   place: PlaceData;
   text?: QuillDelta;
-  hotel?: HotelBooking;
+  hotel?: HotelBooking | null;
   startTime?: string;
   endTime?: string;
   imageKeys?: string[];
@@ -112,8 +113,8 @@ export type TransitBlock = {
   id: number;
   type: "ferry" | "bus" | "train";
   carrier?: string;
-  depart?: TransitEndpoint;
-  arrive?: TransitEndpoint;
+  depart?: TransitEndpoint | null;
+  arrive?: TransitEndpoint | null;
   confirmationNumber?: string;
   /** Present on email-imported blocks (esp. trains); not set by our tools. */
   travelerNames?: string[];

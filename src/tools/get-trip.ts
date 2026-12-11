@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError } from "../errors.js";
 import { formatTrip } from "../formatters/trip-summary.js";
+import { listBookings } from "../resolvers/booking-ref.js";
 import { resolveDay } from "../resolvers/day.js";
 
 export const getTripInputSchema = {
@@ -57,7 +58,11 @@ export async function getTrip(
     if (args.refresh) ctx.tripCache.invalidate(args.trip_key);
     const trip = await ctx.tripCache.get(args.trip_key);
     const daySection = args.day ? resolveDay(trip, args.day) : undefined;
-    const text = formatTrip(trip, args.response_format ?? "concise", daySection);
+    const hotelIndices: number[][] = [];
+    for (const { sectionIndex, blockIndex, index } of listBookings(trip, "hotel")) {
+      if (index !== undefined) (hotelIndices[sectionIndex] ??= [])[blockIndex] = index;
+    }
+    const text = formatTrip(trip, args.response_format ?? "concise", daySection, hotelIndices);
     return { content: [{ type: "text", text }] };
   } catch (err) {
     const e =

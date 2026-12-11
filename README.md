@@ -77,8 +77,10 @@ and a ryokan in Shinjuku."
 | `wanderlog_add_note`                  | Add a note (transit tips, booking info, local advice), appended or placed before/after a block or at a position |
 | `wanderlog_edit_note`                 | Find-and-replace in notes, place annotations, and checklists. Filter by day, section, checklist, or target.     |
 | `wanderlog_remove_note`               | Remove a standalone note block by natural-language reference                                                    |
-| `wanderlog_add_hotel`                 | Add a hotel booking with check-in/check-out dates                                                               |
+| `wanderlog_add_hotel`                 | Add a hotel booking with check-in/check-out dates and an optional `confirmation_number`                         |
+| `wanderlog_update_hotel`              | Edit dates, confirmation number, or guests by exact hotel name, list index, or `id:<id>`                        |
 | `wanderlog_add_transit`               | Add a ferry, bus, or train leg (carrier, from/to, dates/times) to the shared Transit section                    |
+| `wanderlog_update_transit`            | Edit a ferry, bus, or train leg by exact station name or route, list index, or `id:<id>`                        |
 | `wanderlog_add_car_rental`            | Add a rental car with pick-up/drop-off locations and times                                                      |
 | `wanderlog_add_flight`                | Add a flight (code, airline, airports, dates/times) to the Flights section                                      |
 | `wanderlog_edit_flight`               | Change a flight's departure/arrival date or time in place                                                       |
@@ -105,6 +107,8 @@ and a ryokan in Shinjuku."
 | `wanderlog_add_journal`               | Add a journal stop: a place + date/time + text entry                                                            |
 | `wanderlog_edit_journal`              | Edit a journal stop's title, text, or date/time (or the journal summary)                                        |
 | `wanderlog_remove_journal`            | Remove a journal stop by title (with an optional date filter)                                                   |
+
+Hotel and transit edits use separate indices in listing order across the full trip. Use `#2` for a hotel marked `[hotel #2]` in `wanderlog_get_trip`. For transit, count from the full trip listing because a day-filtered view can omit earlier bookings. A bare number can also match an exact name. Ambiguity and not-found errors list every booking of that type with its index where available. Hotels hidden from the trip listing require a usable `id:<id>` and have no index.
 
 ### Managing custom lists
 
