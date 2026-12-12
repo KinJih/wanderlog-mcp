@@ -10,6 +10,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
+import type { Json0Op } from "../ot/apply.js";
 import type { Section, TripPlan } from "../types.js";
 import { submitOp } from "./shared.js";
 
@@ -29,7 +30,8 @@ export const backupTripDescription =
 export const restoreTripDescription =
   "Replace the itinerary sections of the same trip from a local backup. The trip dates and schema " +
   "version must still match. Requires the user's explicit approval and confirm: true. Saves a new " +
-  "backup before writing. Budget, journal, and trip settings are outside the restore scope.";
+  "backup before writing. Ask collaborators to pause editing. If a conflict is reported, inspect " +
+  "the trip and any recovery backups before retrying. Budget, journal, and trip settings are outside the restore scope.";
 
 const sectionSchema = z.looseObject({
   id: z.number().int(),
@@ -69,14 +71,20 @@ const sensitiveText =
 // Keep the archive free of transport state and reject recognizable credentials
 // in itinerary content. Refuse the backup rather than silently losing data.
 function assertCredentialFree(ctx: AppContext, value: unknown, trip?: TripPlan) {
-  const cookieValues = [ctx.config.cookieHeader, process.env.WANDERLOG_COOKIE ?? ""]
-    .flatMap((cookie) => [
-      cookie,
-      ...cookie.split(";").map((part) => part.trim().replace(/^[^=]+=/, "")),
-    ])
-    .filter(Boolean);
-
-  const secrets = [...cookieValues, trip?.editKey, trip?.viewKey, trip?.suggestKey].filter(Boolean);
+  // A full Cookie header can include preferences like lang=en or flag=1.
+  // Match the complete header and authentication values, not every preference.
+  const secrets = [trip?.key, trip?.editKey, trip?.viewKey, trip?.suggestKey];
+  for (const header of [ctx.config.cookieHeader, process.env.WANDERLOG_COOKIE]) {
+    if (!header) continue;
+    secrets.push(header.trim());
+    for (const part of header.split(";")) {
+      const match =
+        /^(?:connect\.sid|session|sessionid|auth|access_token|refresh_token)=(.+)$/i.exec(
+          part.trim(),
+        );
+      if (match) secrets.push(match[1]);
+    }
+  }
 
   function check(value: unknown): void {
     if (typeof value === "string") {
@@ -174,10 +182,65 @@ export async function backupTrip(ctx: AppContext, args: { trip_key: string }) {
   }
 }
 
+// Address existing sections and blocks by identity so JSON0 can transform
+// unrelated concurrent inserts and edits independently of this restore.
+function restoreOps(previous: Section[], replacement: Section[]): Json0Op[] {
+  const ops: Json0Op[] = [];
+  type Item = { id: number };
+  function reconcile(path: Json0Op["p"], before: Item[], after: Item[]) {
+    const items = [...before];
+    const wanted = new Set(after.map((item) => item.id));
+    if (
+      wanted.size !== after.length ||
+      new Set(items.map((item) => item.id)).size !== items.length
+    ) {
+      throw new WanderlogValidationError("Cannot restore a list with duplicate IDs.");
+    }
+    for (let i = items.length - 1; i >= 0; i--) {
+      if (!wanted.has(items[i]!.id)) {
+        ops.push({ p: [...path, i], ld: items[i] });
+        items.splice(i, 1);
+      }
+    }
+    after.forEach((target, i) => {
+      const index =
+        items[i]?.id === target.id ? i : items.findIndex((item) => item.id === target.id);
+      const current = items[index];
+      const p = [...path, i];
+      if (!current) {
+        ops.push({ p, li: target });
+        items.splice(i, 0, target);
+        return;
+      }
+      if (index !== i) {
+        ops.push({ p: [...path, index], lm: i });
+        items.splice(index, 1);
+        items.splice(i, 0, current);
+      }
+      const oldFields = current as Record<string, unknown>;
+      const newFields = target as Record<string, unknown>;
+      for (const key of new Set([...Object.keys(current), ...Object.keys(target)])) {
+        const od = oldFields[key];
+        const oi = newFields[key];
+        if (isDeepStrictEqual(od, oi)) continue;
+        const field = [...p, key];
+        if (key === "blocks" && path.length === 2) {
+          reconcile(field, (current as Section).blocks, (target as Section).blocks);
+        } else {
+          ops.push({ p: field, ...(od !== undefined && { od }), ...(oi !== undefined && { oi }) });
+        }
+      }
+    });
+  }
+  reconcile(["itinerary", "sections"], previous, replacement);
+  return ops;
+}
+
 export async function restoreTrip(
   ctx: AppContext,
   args: { trip_key: string; backup_id: string; confirm?: boolean },
 ) {
+  let concurrentBackup: Awaited<ReturnType<typeof saveBackup>> | undefined;
   let safetyBackup: Awaited<ReturnType<typeof saveBackup>> | undefined;
   try {
     if (args.confirm !== true) {
@@ -196,10 +259,12 @@ export async function restoreTrip(
           "Backup must match the target trip, dates, and schema version.",
         );
       }
+      assertCredentialFree(ctx, backup, current);
       const previous = current.itinerary.sections;
       const replacement: Section[] = backup.sections;
       if (isDeepStrictEqual(previous, replacement)) return false;
 
+      const ops = restoreOps(previous, replacement);
       const version = entry.version;
       safetyBackup = await saveBackup(ctx, current);
       if (
@@ -211,10 +276,30 @@ export async function restoreTrip(
           "Trip changed while saving the safety backup. Review it before retrying.",
         );
       }
-      const saved = await submit(
-        [{ p: ["itinerary", "sections"], od: previous, oi: replacement }],
-        { refreshOnVersionChange: true },
-      );
+      let versionChanged = false;
+      const saved = await submit(ops, {
+        refreshOnVersionChange: true,
+        // The old cache includes remote ops received before our ack, without
+        // our own restore. Preserve it even if the subsequent refresh fails.
+        async onVersionChange(snapshot) {
+          versionChanged = true;
+          if (isDeepStrictEqual(snapshot.itinerary.sections, previous)) return;
+          try {
+            concurrentBackup = await saveBackup(ctx, snapshot);
+          } catch {
+            throw new WanderlogError(
+              "Concurrent changes could not be backed up. The restore may have been applied. Inspect the trip before retrying.",
+              "write_saved_unverified",
+            );
+          }
+        },
+      });
+      if (versionChanged) {
+        throw new WanderlogError(
+          "The restore was acknowledged during a version conflict. Inspect the trip before retrying. The safety backup may lack concurrent changes.",
+          "write_saved_unverified",
+        );
+      }
       if (!isDeepStrictEqual(saved.itinerary.sections, replacement)) {
         throw new WanderlogError(
           "The write was acknowledged but the restored sections could not be verified. Inspect the trip before retrying.",
@@ -235,6 +320,9 @@ export async function restoreTrip(
     const message =
       err instanceof WanderlogError ? err.toUserMessage() : "Unexpected restore error.";
     const recovery = safetyBackup ? `\nSafety backup: ${JSON.stringify(safetyBackup)}` : "";
-    return { ...textResult(message + recovery), isError: true };
+    const conflict = concurrentBackup
+      ? `\nConcurrent changes backup: ${JSON.stringify(concurrentBackup)}`
+      : "";
+    return { ...textResult(message + recovery + conflict), isError: true };
   }
 }

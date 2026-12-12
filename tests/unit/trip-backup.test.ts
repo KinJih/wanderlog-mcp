@@ -2,6 +2,7 @@ import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { applyOp } from "../../src/ot/apply.ts";
 import { backupTrip, restoreTrip } from "../../src/tools/trip-backup.ts";
 import { mixedBlocksTrip } from "../fixtures/mixed-blocks-trip.ts";
 import { mockBookingContext } from "./helpers/booking-fixtures.ts";
@@ -89,7 +90,7 @@ it("persists the changed itinerary before restoring sections via one ShareDB sub
     const safety = JSON.parse(await readFile(join(dirname(path), safetyFile), "utf8"));
     expect(safety.snapshot.sections).toEqual(current);
     expect(ops).toEqual([
-      { p: ["itinerary", "sections"], od: current, oi: mixedBlocksTrip.itinerary.sections },
+      { p: ["itinerary", "sections", 0, "heading"], od: "Changed after backup", oi: "Notes" },
     ]);
     client.version += 1;
   });
@@ -164,4 +165,97 @@ it("reports the safety backup when Wanderlog rejects a write", async () => {
   const response = result.content[0]!.text.split("\nSafety backup: ")[1]!;
   const { path } = JSON.parse(response) as Summary;
   expect((await stat(path)).isFile()).toBe(true);
+});
+
+it("rejects a fallback edit link when only trip.key is present", async () => {
+  const { ctx, entry } = setup();
+  delete entry.snapshot.editKey;
+  entry.snapshot.itinerary.sections[0]!.heading = `https://wanderlog.com/plan/${entry.snapshot.key}`;
+  expect((await backupTrip(ctx, { trip_key })).isError).toBe(true);
+  expect(await readdir(backupDir)).toEqual([]);
+});
+
+it("allows preference cookies on backup and restore while still rejecting the session", async () => {
+  const { ctx, entry } = setup();
+  ctx.config.cookieHeader += "; lang=en; flag=1";
+  const { backup_id } = await createBackup(ctx);
+  entry.snapshot.itinerary.sections[0]!.heading = "Changed";
+  expect((await restoreTrip(ctx, { trip_key, backup_id, confirm: true })).isError).toBeUndefined();
+  entry.snapshot.itinerary.sections[0]!.heading = "s%3Amock-session";
+  expect((await backupTrip(ctx, { trip_key })).isError).toBe(true);
+});
+
+it("reconciles moved, added and removed sections and blocks in one submit", async () => {
+  const { ctx, entry, submit } = setup();
+  const { backup_id } = await createBackup(ctx);
+  const sections = entry.snapshot.itinerary.sections;
+  const blocks = sections[4]!.blocks;
+  blocks.reverse();
+  Object.assign(blocks[0]!, { extraField: true });
+  blocks.push({ ...blocks[0]!, id: 123456 });
+  sections[1]!.blocks.pop();
+  sections.pop();
+  sections.reverse();
+  sections.unshift({ ...sections[0]!, id: 123456 });
+  const result = await restoreTrip(ctx, { trip_key, backup_id, confirm: true });
+  expect(result.isError).toBeUndefined();
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(entry.snapshot.itinerary.sections).toEqual(mixedBlocksTrip.itinerary.sections);
+});
+
+it.each(["insert", "same field", "lost ack"])(
+  "preserves received concurrent changes on %s",
+  async (race) => {
+    const { ctx, entry, cache, client, submit } = setup();
+    const { backup_id } = await createBackup(ctx);
+    entry.snapshot.itinerary.sections[0]!.heading = "Before restore";
+    const remote = structuredClone(entry.snapshot);
+    const section = remote.itinerary.sections[0]!;
+    if (race === "insert") section.blocks.push({ id: 123456, type: "note" });
+    else section.heading = "Collaborator edit";
+    submit.mockImplementationOnce(async (ops) => {
+      entry.snapshot = remote;
+      entry.version = ++client.version;
+      if (race === "lost ack") throw new Error("timeout");
+      const saved = applyOp(remote, ops);
+      client.version++;
+      cache.getEntry.mockResolvedValue({ ...entry, snapshot: saved, version: client.version });
+    });
+    const result = await restoreTrip(ctx, { trip_key, backup_id, confirm: true });
+    expect(result.isError).toBe(true);
+    expect(submit).toHaveBeenCalledTimes(1);
+    if (race !== "lost ack") expect(result.content[0]!.text).toContain("version conflict");
+    if (race === "insert") {
+      const saved = (await cache.getEntry()).snapshot.itinerary.sections[0]!;
+      expect(saved.heading).toBe("Notes");
+      expect(saved.blocks).toEqual(section.blocks);
+    }
+    const recovery = JSON.parse(
+      result.content[0]!.text.split("\nConcurrent changes backup: ")[1]!,
+    ) as Summary;
+    expect(JSON.parse(await readFile(recovery.path, "utf8")).snapshot.sections).toEqual(
+      remote.itinerary.sections,
+    );
+  },
+);
+
+it("refuses an ambiguous block identity before submitting", async () => {
+  const { ctx, entry, submit } = setup();
+  const { backup_id } = await createBackup(ctx);
+  const blocks = entry.snapshot.itinerary.sections[4]!.blocks;
+  blocks.push(structuredClone(blocks[0]!));
+  const result = await restoreTrip(ctx, { trip_key, backup_id, confirm: true });
+  expect(result.isError).toBe(true);
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it("reports a version gap even when the refreshed itinerary matches", async () => {
+  const { ctx, entry, refreshAfterSubmit } = setup();
+  const { backup_id } = await createBackup(ctx);
+  entry.snapshot.itinerary.sections[0]!.heading = "Changed";
+  refreshAfterSubmit(() => {});
+  const result = await restoreTrip(ctx, { trip_key, backup_id, confirm: true });
+  expect(result.isError).toBe(true);
+  expect(result.content[0]!.text).toContain("version conflict");
+  expect(result.content[0]!.text).not.toContain("Concurrent changes backup:");
 });

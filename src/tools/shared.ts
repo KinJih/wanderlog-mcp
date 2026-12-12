@@ -52,7 +52,10 @@ async function withSubmitLock<T>(tripKey: string, fn: () => Promise<T>): Promise
  * - Ambiguous submit failures and cache update failures invalidate the cache.
  * - Confirmed server rejections and callback errors leave the cache intact.
  */
-type RefreshSubmitOptions = { refreshOnVersionChange: true };
+type RefreshSubmitOptions = {
+  refreshOnVersionChange: true;
+  onVersionChange?: (snapshot: TripPlan) => Promise<void>;
+};
 type Submit = {
   (ops: Json0Op[]): Promise<void>;
   (ops: Json0Op[], options: RefreshSubmitOptions): Promise<TripPlan>;
@@ -84,6 +87,9 @@ export async function submitOp<T>(
       } catch (err) {
         if (!isConfirmedNonApplication(err)) {
           ctx.tripCache.invalidate(tripKey);
+          if (currentEntry.version !== submittedVersion && _options?.onVersionChange) {
+            await _options.onVersionChange(currentEntry.snapshot);
+          }
         }
         throw err;
       }
@@ -106,6 +112,7 @@ export async function submitOp<T>(
       // The server may have transformed our op. Refetch so callers can
       // verify the accepted write against the authoritative snapshot.
       ctx.tripCache.invalidate(tripKey, client);
+      if (_options?.onVersionChange) await _options.onVersionChange(currentEntry.snapshot);
       try {
         currentEntry = await ctx.tripCache.getEntry(tripKey);
         client = currentEntry.client;
