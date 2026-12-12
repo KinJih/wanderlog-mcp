@@ -50,6 +50,7 @@ async function getOrCreateContext(cookieRaw: string): Promise<CachedContext> {
   const promise = (async () => {
     const config: Config = {
       cookieHeader: cookie,
+      backupDir: process.env.WANDERLOG_BACKUP_DIR,
       wsTimeoutMs,
       baseUrl: process.env.WANDERLOG_BASE_URL ?? "https://wanderlog.com",
       wsBaseUrl: process.env.WANDERLOG_WS_BASE_URL ?? "wss://wanderlog.com",
