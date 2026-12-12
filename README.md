@@ -64,6 +64,8 @@ and a ryokan in Shinjuku."
 | Tool                                  | What it does                                                                                                    |
 | ------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | `wanderlog_list_trips`                | List trips in your account                                                                                      |
+| `wanderlog_backup_trip`               | Save an account-specific local backup of itinerary sections and blocks                                          |
+| `wanderlog_restore_trip`              | Preview changes, then restore the same trip with explicit approval                                              |
 | `wanderlog_get_trip`                  | View a full itinerary, or filter to a single day                                                                |
 | `wanderlog_list_sections`             | List a trip's lists, days and reservation sections with item counts                                             |
 | `wanderlog_get_trip_url`              | Get a shareable wanderlog.com link                                                                              |
@@ -109,6 +111,16 @@ and a ryokan in Shinjuku."
 | `wanderlog_remove_journal`            | Remove a journal stop by title (with an optional date filter)                                                   |
 
 Hotel and transit edits use separate indices in listing order across the full trip. Use `#2` for a hotel marked `[hotel #2]` in `wanderlog_get_trip`. For transit, count from the full trip listing because a day-filtered view can omit earlier bookings. A bare number can also match an exact name. Ambiguity and not-found errors list every booking of that type with its index where available. Hotels hidden from the trip listing require a usable `id:<id>` and have no index.
+
+### Backing up and restoring an itinerary
+
+Run `wanderlog_backup_trip` with `trip_key` and keep the returned `backup_id`. Archives can contain private trip details. They live on the MCP server under `~/.wanderlog-mcp/backups` by default. Set `WANDERLOG_BACKUP_DIR` to use persistent storage. Expenses, journal entries, trip settings and attachment files are excluded.
+
+1. Ask collaborators to pause editing. Call `wanderlog_restore_trip` with the same `trip_key`, the `backup_id` and `dry_run: true`. The preview makes no writes.
+2. Review the current and backup versions and the counts of additions, removals, moves and edits. Moving a block between lists counts as a removal and an addition. Older backups show a null backup version. If the itinerary already matches, stop here.
+3. After the user approves the changes, repeat the call with the same trip and backup, replacing `dry_run` with `confirm: true` and the returned `preview_token`. The tool saves a safety backup before writing.
+
+A trip change or server restart invalidates the preview. Preview again and get fresh approval. Edits to the same field or a deleted item can still be overwritten while the write is in flight. If a conflict is reported, inspect the trip and any recovery backups before retrying.
 
 ### Managing custom lists
 

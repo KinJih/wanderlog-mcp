@@ -1,7 +1,7 @@
 // Itinerary restore design inspired by shaikhspeare/wanderlog-mcp PR #95 (ad4253f, MIT).
 // Account-scoped local storage inspired by ajivatthamaka/wanderlog-mcp (5a43e2e, MIT).
 // Both sources carry Copyright (c) 2026 shaikhspeare. See LICENSE.
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { mkdir, open, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -12,14 +12,17 @@ import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import type { Section, TripPlan } from "../types.js";
-import { submitOp } from "./shared.js";
+import { isCustomSection, submitOp } from "./shared.js";
 
 export const backupTripInputSchema = { trip_key: z.string().min(1) };
 export const restoreTripInputSchema = {
   ...backupTripInputSchema,
   backup_id: z.uuid().describe("The ID returned by wanderlog_backup_trip."),
+  dry_run: z.boolean().optional().describe("Set true to preview without writing."),
+  preview_token: z.string().min(1).optional().describe("Use the token from the approved preview."),
   confirm: z
     .literal(true)
+    .optional()
     .describe("Set to true only after the user approves replacing the itinerary."),
 };
 
@@ -29,7 +32,9 @@ export const backupTripDescription =
   "Budget, journal, trip settings, and attachment files are outside the backup scope.";
 export const restoreTripDescription =
   "Replace the itinerary sections of the same trip from a local backup. The trip dates and schema " +
-  "version must still match. Requires the user's explicit approval and confirm: true. Saves a new " +
+  "version must still match. First call with dry_run: true and show the changes to the user. " +
+  "Only after explicit approval call again with preview_token and confirm: true, omitting dry_run. " +
+  "If the preview expires, show a fresh preview and ask again. Saves a new " +
   "backup before writing. Ask collaborators to pause editing. If a conflict is reported, inspect " +
   "the trip and any recovery backups before retrying. Budget, journal, and trip settings are outside the restore scope.";
 
@@ -44,6 +49,7 @@ const sectionSchema = z.looseObject({
 const snapshotSchema = z.strictObject({
   version: z.literal(1),
   tripId: z.number().int(),
+  tripVersion: z.number().int().nonnegative().optional(),
   schemaVersion: z.number().int(),
   startDate: z.string(),
   endDate: z.string(),
@@ -113,12 +119,13 @@ function hash(snapshot: Snapshot) {
   return createHash("sha256").update(JSON.stringify(snapshot)).digest("hex");
 }
 
-async function saveBackup(ctx: AppContext, trip: TripPlan) {
+async function saveBackup(ctx: AppContext, trip: TripPlan, tripVersion: number) {
   const backupId = randomUUID();
   const { dir, path } = backupPath(ctx, backupId);
   const raw = {
     version: 1,
     tripId: trip.id,
+    tripVersion,
     schemaVersion: trip.schemaVersion,
     startDate: trip.startDate,
     endDate: trip.endDate,
@@ -173,8 +180,8 @@ function textResult(text: string) {
 
 export async function backupTrip(ctx: AppContext, args: { trip_key: string }) {
   try {
-    const trip = await ctx.tripCache.get(args.trip_key);
-    return textResult(JSON.stringify(await saveBackup(ctx, trip)));
+    const entry = await ctx.tripCache.getEntry(args.trip_key);
+    return textResult(JSON.stringify(await saveBackup(ctx, entry.snapshot, entry.version)));
   } catch (err) {
     const message =
       err instanceof WanderlogError ? err.toUserMessage() : "Unexpected backup error.";
@@ -182,12 +189,34 @@ export async function backupTrip(ctx: AppContext, args: { trip_key: string }) {
   }
 }
 
+// Process-local signing avoids storing previews or exposing trip content.
+// A restart invalidates outstanding previews, so callers must preview again.
+const previewKey = randomBytes(32);
+
 // Address existing sections and blocks by identity so JSON0 can transform
 // unrelated concurrent inserts and edits independently of this restore.
-function restoreOps(previous: Section[], replacement: Section[]): Json0Op[] {
+function planRestore(currentTrip: TripPlan, replacement: Section[]) {
+  const previous = currentTrip.itinerary.sections;
+  const counts = () => ({ added: 0, removed: 0, moved: 0, modified: 0 });
+  const changes = {
+    sections: counts(),
+    blocks: counts(),
+    places_added: 0,
+    places_removed: 0,
+    notes_modified: 0,
+    custom_lists_removed: 0,
+  };
+  function countBlocks(blocks: { type: string }[], action: "added" | "removed") {
+    changes.blocks[action] += blocks.length;
+    changes[action === "added" ? "places_added" : "places_removed"] += blocks.filter(
+      (b) => b.type === "place",
+    ).length;
+  }
   const ops: Json0Op[] = [];
-  type Item = { id: number };
+  type Item = { id: number; type: string };
   function reconcile(path: Json0Op["p"], before: Item[], after: Item[]) {
+    const sections = path.length === 2;
+    const totals = sections ? changes.sections : changes.blocks;
     const items = [...before];
     const wanted = new Set(after.map((item) => item.id));
     if (
@@ -198,6 +227,11 @@ function restoreOps(previous: Section[], replacement: Section[]): Json0Op[] {
     }
     for (let i = items.length - 1; i >= 0; i--) {
       if (!wanted.has(items[i]!.id)) {
+        if (sections) {
+          changes.sections.removed++;
+          if (isCustomSection(currentTrip, i)) changes.custom_lists_removed++;
+          countBlocks(previous[i]!.blocks, "removed");
+        } else countBlocks([items[i]!], "removed");
         ops.push({ p: [...path, i], ld: items[i] });
         items.splice(i, 1);
       }
@@ -208,15 +242,21 @@ function restoreOps(previous: Section[], replacement: Section[]): Json0Op[] {
       const current = items[index];
       const p = [...path, i];
       if (!current) {
+        if (sections) {
+          changes.sections.added++;
+          countBlocks(replacement[i]!.blocks, "added");
+        } else countBlocks([target], "added");
         ops.push({ p, li: target });
         items.splice(i, 0, target);
         return;
       }
       if (index !== i) {
+        totals.moved++;
         ops.push({ p: [...path, index], lm: i });
         items.splice(index, 1);
         items.splice(i, 0, current);
       }
+      let modified = false;
       const oldFields = current as Record<string, unknown>;
       const newFields = target as Record<string, unknown>;
       for (const key of new Set([...Object.keys(current), ...Object.keys(target)])) {
@@ -224,27 +264,48 @@ function restoreOps(previous: Section[], replacement: Section[]): Json0Op[] {
         const oi = newFields[key];
         if (isDeepStrictEqual(od, oi)) continue;
         const field = [...p, key];
-        if (key === "blocks" && path.length === 2) {
+        if (key === "blocks" && sections) {
           reconcile(field, (current as Section).blocks, (target as Section).blocks);
         } else {
+          modified = true;
           ops.push({ p: field, ...(od !== undefined && { od }), ...(oi !== undefined && { oi }) });
         }
+      }
+      if (modified) {
+        totals.modified++;
+        if (!sections && current.type === "note") changes.notes_modified++;
       }
     });
   }
   reconcile(["itinerary", "sections"], previous, replacement);
-  return ops;
+  return { ops, changes };
 }
 
 export async function restoreTrip(
   ctx: AppContext,
-  args: { trip_key: string; backup_id: string; confirm?: boolean },
+  args: {
+    trip_key: string;
+    backup_id: string;
+    confirm?: boolean;
+    dry_run?: boolean;
+    preview_token?: string;
+  },
 ) {
   let concurrentBackup: Awaited<ReturnType<typeof saveBackup>> | undefined;
   let safetyBackup: Awaited<ReturnType<typeof saveBackup>> | undefined;
   try {
-    if (args.confirm !== true) {
+    if (args.dry_run && (args.confirm || args.preview_token)) {
+      throw new WanderlogValidationError(
+        "Preview with dry_run: true alone, without confirmation or a token.",
+      );
+    }
+    if (!args.dry_run && args.confirm !== true) {
       throw new WanderlogValidationError("Restoring a trip requires explicit confirm: true.");
+    }
+    if (!args.dry_run && !args.preview_token) {
+      throw new WanderlogValidationError(
+        "Run dry_run: true and obtain approval before supplying preview_token.",
+      );
     }
     const backup = await loadBackup(ctx, args.backup_id);
     const restored = await submitOp(ctx, args.trip_key, async (entry, submit) => {
@@ -262,11 +323,50 @@ export async function restoreTrip(
       assertCredentialFree(ctx, backup, current);
       const previous = current.itinerary.sections;
       const replacement: Section[] = backup.sections;
-      if (isDeepStrictEqual(previous, replacement)) return false;
-
-      const ops = restoreOps(previous, replacement);
       const version = entry.version;
-      safetyBackup = await saveBackup(ctx, current);
+      if (!entry.client.isSubscribed || entry.client.version !== version) {
+        throw new WanderlogValidationError(
+          "Trip version is out of sync. Refresh and preview again.",
+        );
+      }
+      const token = createHmac("sha256", previewKey)
+        .update(
+          JSON.stringify([
+            ctx.userId,
+            args.trip_key,
+            args.backup_id,
+            hash(backup),
+            version,
+            previous,
+          ]),
+        )
+        .digest("hex");
+      if (!args.dry_run && args.preview_token !== token) {
+        throw new WanderlogValidationError(
+          "Restore preview expired or mismatched. Preview again and obtain fresh approval.",
+        );
+      }
+      assertCredentialFree(ctx, current.itinerary.sections, current);
+      const { ops, changes } = planRestore(current, replacement);
+      if (args.dry_run) {
+        return {
+          dry_run: true,
+          restored: false,
+          backup_id: args.backup_id,
+          current_version: version,
+          backup_version: backup.tripVersion ?? null,
+          changes,
+          ...(ops.length
+            ? {
+                preview_token: token,
+                message:
+                  "Review removals and edits with the user before confirming. Concurrent edits can still be overwritten.",
+              }
+            : { message: "The trip already matches this backup." }),
+        };
+      }
+      if (!ops.length) return false;
+      safetyBackup = await saveBackup(ctx, current, version);
       if (
         entry.version !== version ||
         entry.client.version !== version ||
@@ -285,7 +385,7 @@ export async function restoreTrip(
           versionChanged = true;
           if (isDeepStrictEqual(snapshot.itinerary.sections, previous)) return;
           try {
-            concurrentBackup = await saveBackup(ctx, snapshot);
+            concurrentBackup = await saveBackup(ctx, snapshot, entry.version);
           } catch {
             throw new WanderlogError(
               "Concurrent changes could not be backed up. The restore may have been applied. Inspect the trip before retrying.",
@@ -308,6 +408,7 @@ export async function restoreTrip(
       }
       return true;
     });
+    if (typeof restored === "object") return textResult(JSON.stringify(restored));
     return textResult(
       JSON.stringify({
         restored,

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -41,6 +42,17 @@ async function createBackup(ctx: ReturnType<typeof setup>["ctx"]) {
   const result = await backupTrip(ctx, { trip_key });
   expect(result.isError).toBeUndefined();
   return JSON.parse(result.content[0]!.text) as Summary;
+}
+
+async function preview(ctx: ReturnType<typeof setup>["ctx"], backup_id: string) {
+  const result = await restoreTrip(ctx, { trip_key, backup_id, dry_run: true });
+  expect(result.isError, result.content[0]!.text).toBeUndefined();
+  return JSON.parse(result.content[0]!.text) as {
+    preview_token?: string;
+    changes: unknown;
+    backup_version: number | null;
+    current_version: number;
+  };
 }
 
 it("stores a private itinerary-only archive without submitting a write", async () => {
@@ -95,7 +107,12 @@ it("persists the changed itinerary before restoring sections via one ShareDB sub
     client.version += 1;
   });
 
-  const restored = await restoreTrip(ctx, { trip_key, backup_id, confirm: true });
+  const restored = await restoreTrip(ctx, {
+    trip_key,
+    backup_id,
+    confirm: true,
+    preview_token: (await preview(ctx, backup_id)).preview_token,
+  });
 
   expect(restored.isError).toBeUndefined();
   const response = JSON.parse(restored.content[0]!.text) as {
@@ -123,6 +140,7 @@ it.each([
   const { ctx, entry, client, submit } = setup();
   const { backup_id, path } = await createBackup(ctx);
   entry.snapshot.itinerary.sections[0]!.heading = "Changed after backup";
+  const { preview_token } = await preview(ctx, backup_id);
   switch (problem) {
     case "other trip":
       entry.snapshot.id += 1;
@@ -148,7 +166,7 @@ it.each([
       client.version += 1;
       break;
   }
-  const result = await restoreTrip(ctx, { trip_key, backup_id, confirm: true });
+  const result = await restoreTrip(ctx, { trip_key, backup_id, confirm: true, preview_token });
   expect(result.isError).toBe(true);
   expect(submit).not.toHaveBeenCalled();
 });
@@ -159,7 +177,12 @@ it("reports the safety backup when Wanderlog rejects a write", async () => {
   entry.snapshot.itinerary.sections[0]!.heading = "Changed after backup";
   submit.mockRejectedValueOnce(new Error("simulated transport failure"));
 
-  const result = await restoreTrip(ctx, { trip_key, backup_id, confirm: true });
+  const result = await restoreTrip(ctx, {
+    trip_key,
+    backup_id,
+    confirm: true,
+    preview_token: (await preview(ctx, backup_id)).preview_token,
+  });
 
   expect(result.isError).toBe(true);
   const response = result.content[0]!.text.split("\nSafety backup: ")[1]!;
@@ -180,7 +203,16 @@ it("allows preference cookies on backup and restore while still rejecting the se
   ctx.config.cookieHeader += "; lang=en; flag=1";
   const { backup_id } = await createBackup(ctx);
   entry.snapshot.itinerary.sections[0]!.heading = "Changed";
-  expect((await restoreTrip(ctx, { trip_key, backup_id, confirm: true })).isError).toBeUndefined();
+  expect(
+    (
+      await restoreTrip(ctx, {
+        trip_key,
+        backup_id,
+        confirm: true,
+        preview_token: (await preview(ctx, backup_id)).preview_token,
+      })
+    ).isError,
+  ).toBeUndefined();
   entry.snapshot.itinerary.sections[0]!.heading = "s%3Amock-session";
   expect((await backupTrip(ctx, { trip_key })).isError).toBe(true);
 });
@@ -197,7 +229,12 @@ it("reconciles moved, added and removed sections and blocks in one submit", asyn
   sections.pop();
   sections.reverse();
   sections.unshift({ ...sections[0]!, id: 123456 });
-  const result = await restoreTrip(ctx, { trip_key, backup_id, confirm: true });
+  const result = await restoreTrip(ctx, {
+    trip_key,
+    backup_id,
+    confirm: true,
+    preview_token: (await preview(ctx, backup_id)).preview_token,
+  });
   expect(result.isError).toBeUndefined();
   expect(submit).toHaveBeenCalledTimes(1);
   expect(entry.snapshot.itinerary.sections).toEqual(mixedBlocksTrip.itinerary.sections);
@@ -221,7 +258,12 @@ it.each(["insert", "same field", "lost ack"])(
       client.version++;
       cache.getEntry.mockResolvedValue({ ...entry, snapshot: saved, version: client.version });
     });
-    const result = await restoreTrip(ctx, { trip_key, backup_id, confirm: true });
+    const result = await restoreTrip(ctx, {
+      trip_key,
+      backup_id,
+      confirm: true,
+      preview_token: (await preview(ctx, backup_id)).preview_token,
+    });
     expect(result.isError).toBe(true);
     expect(submit).toHaveBeenCalledTimes(1);
     if (race !== "lost ack") expect(result.content[0]!.text).toContain("version conflict");
@@ -244,7 +286,7 @@ it("refuses an ambiguous block identity before submitting", async () => {
   const { backup_id } = await createBackup(ctx);
   const blocks = entry.snapshot.itinerary.sections[4]!.blocks;
   blocks.push(structuredClone(blocks[0]!));
-  const result = await restoreTrip(ctx, { trip_key, backup_id, confirm: true });
+  const result = await restoreTrip(ctx, { trip_key, backup_id, dry_run: true });
   expect(result.isError).toBe(true);
   expect(submit).not.toHaveBeenCalled();
 });
@@ -254,8 +296,105 @@ it("reports a version gap even when the refreshed itinerary matches", async () =
   const { backup_id } = await createBackup(ctx);
   entry.snapshot.itinerary.sections[0]!.heading = "Changed";
   refreshAfterSubmit(() => {});
-  const result = await restoreTrip(ctx, { trip_key, backup_id, confirm: true });
+  const result = await restoreTrip(ctx, {
+    trip_key,
+    backup_id,
+    confirm: true,
+    preview_token: (await preview(ctx, backup_id)).preview_token,
+  });
   expect(result.isError).toBe(true);
   expect(result.content[0]!.text).toContain("version conflict");
   expect(result.content[0]!.text).not.toContain("Concurrent changes backup:");
+});
+
+it("previews changes without submitting or creating a safety file", async () => {
+  const { ctx, entry, client, submit } = setup();
+  const { backup_id, path } = await createBackup(ctx);
+  entry.version = client.version = 7;
+  const sections = entry.snapshot.itinerary.sections;
+  sections[4]!.blocks.shift();
+  Object.assign(sections[4]!.blocks[0]!, { extra: 1, another: 2 });
+  sections.push({
+    id: 999,
+    type: "normal",
+    mode: "placeList",
+    date: null,
+    heading: "Extra",
+    blocks: [{ type: "place", id: 8787 }],
+  });
+  const before = structuredClone(entry.snapshot);
+  const result = await preview(ctx, backup_id);
+  expect(result).toMatchObject({
+    dry_run: true,
+    restored: false,
+    current_version: 7,
+    backup_version: 1,
+    preview_token: expect.any(String),
+    changes: {
+      sections: { removed: 1 },
+      blocks: { added: 1, removed: 1, modified: 1 },
+      places_added: 1,
+      places_removed: 1,
+      notes_modified: 1,
+      custom_lists_removed: 1,
+    },
+  });
+  expect(entry.snapshot).toEqual(before);
+  expect(submit).not.toHaveBeenCalled();
+  expect(await readdir(dirname(path))).toEqual([`${backup_id}.json`]);
+});
+
+it.each(["version", "content", "backup", "missing token", "missing approval", "mixed flags"])(
+  "rejects confirmation with %s before writing",
+  async (problem) => {
+    const { ctx, entry, client, submit } = setup();
+    const { backup_id, path } = await createBackup(ctx);
+    const other = await createBackup(ctx);
+    entry.snapshot.itinerary.sections[0]!.heading = "Change";
+    const { preview_token } = await preview(ctx, backup_id);
+    if (problem === "version") entry.version = ++client.version;
+    if (problem === "content") entry.snapshot.itinerary.sections[0]!.heading = "Different";
+    const result = await restoreTrip(ctx, {
+      trip_key,
+      backup_id: problem === "backup" ? other.backup_id : backup_id,
+      preview_token: problem === "missing token" ? undefined : preview_token,
+      confirm: problem !== "missing approval",
+      dry_run: problem === "mixed flags",
+    });
+    expect(result.isError).toBe(true);
+    expect(submit).not.toHaveBeenCalled();
+    expect(await readdir(dirname(path))).toHaveLength(2);
+    if (problem === "version") {
+      const fresh = await preview(ctx, backup_id);
+      expect(fresh.preview_token).not.toEqual(preview_token);
+      expect(
+        (
+          await restoreTrip(ctx, {
+            trip_key,
+            backup_id,
+            confirm: true,
+            preview_token: fresh.preview_token,
+          })
+        ).isError,
+      ).toBeUndefined();
+    }
+  },
+);
+
+it("supports archives created before tripVersion and omits confirmation for identical trips", async () => {
+  const { ctx, entry, submit } = setup();
+  const { backup_id, path } = await createBackup(ctx);
+  const archive = JSON.parse(await readFile(path, "utf8"));
+  delete archive.snapshot.tripVersion;
+  archive.sha256 = createHash("sha256").update(JSON.stringify(archive.snapshot)).digest("hex");
+  await writeFile(path, JSON.stringify(archive));
+  const identical = await preview(ctx, backup_id);
+  expect(identical.backup_version).toBeNull();
+  expect(identical.preview_token).toBeUndefined();
+  expect(submit).not.toHaveBeenCalled();
+  entry.snapshot.itinerary.sections[0]!.heading = "Changed";
+  const { preview_token } = await preview(ctx, backup_id);
+  expect(
+    (await restoreTrip(ctx, { trip_key, backup_id, confirm: true, preview_token })).isError,
+  ).toBeUndefined();
 });
