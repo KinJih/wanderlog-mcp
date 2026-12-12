@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `wanderlog_backup_trip` saves itinerary sections and their blocks to a local JSON archive. Set `WANDERLOG_BACKUP_DIR` to keep archives on a persistent volume. The default is `~/.wanderlog-mcp/backups`, with files grouped by account. Archives can contain private trip details.
+- `wanderlog_restore_trip` restores those sections to the same trip with matching dates and schema version. It requires `confirm: true` and saves a safety backup before submitting changes. Expenses, journal entries, trip settings, and attachment files are outside the scope. The restore design draws on shaikhspeare/wanderlog-mcp PR #95 (MIT), with account-scoped storage inspired by ajivatthamaka/wanderlog-mcp (MIT).
+
 - `wanderlog_add_hotel` accepts an optional `confirmation_number` and preserves leading zeroes. Adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
 - `wanderlog_update_hotel` edits check-in or check-out dates, the confirmation number, or the guest list. Select by exact hotel name, list index, or `id:<id>`. Adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
 - `wanderlog_update_transit` edits the operator, stations, schedule, or confirmation number of an existing ferry, bus, or train leg. Select by exact station name or route, list index, or `id:<id>`. Adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
