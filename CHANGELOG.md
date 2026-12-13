@@ -20,6 +20,10 @@ All notable changes to this project are documented here. The format follows
 
 - Refresh the trip cache after a write overlaps with a collaborator's change, so later edits target the correct itinerary blocks.
 
+### Security
+
+- Update the MCP SDK's transitive runtime dependencies `express-rate-limit` to 8.5.1 and `ip-address` to 10.7.4 to resolve six `ip-address` advisories.
+
 ## [0.4.0] - 2026-12-10
 
 First release of the community fork, [KinJih/wanderlog-mcp](https://github.com/KinJih/wanderlog-mcp). It collects everything added on top of upstream [shaikhspeare/wanderlog-mcp](https://github.com/shaikhspeare/wanderlog-mcp) 0.3.2.
