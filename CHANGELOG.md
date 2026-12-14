@@ -19,6 +19,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- On a cold read, `wanderlog_get_trip` switches to a fresh REST request after five seconds or an earlier WebSocket timeout. Writes still wait for live sync. Adapted from shaikhspeare/wanderlog-mcp PR #93 (8056607, MIT).
 - `wanderlog_get_trip` shows hotel booking indices in concise and detailed views. Booking error listings flag block IDs shared by multiple blocks as duplicates.
 
 ### Fixed

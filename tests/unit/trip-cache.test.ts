@@ -1,11 +1,15 @@
+// Adapted from shaikhspeare/wanderlog-mcp PR #93 (8056607, MIT)
 import { EventEmitter } from "node:events";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TripCache } from "../../src/cache/trip-cache.ts";
 import type { AppContext } from "../../src/context.ts";
+import { WanderlogError } from "../../src/errors.ts";
 import type { Json0Op } from "../../src/ot/apply.ts";
+import { getTrip } from "../../src/tools/get-trip.ts";
 import { submitOp } from "../../src/tools/shared.ts";
 import type { RestClient } from "../../src/transport/rest.ts";
 import type { ShareDBClient, ShareDBPool } from "../../src/transport/sharedb.ts";
+import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
 
 class FakeShareDBClient extends EventEmitter {
   public snapshotVersion = 0;
@@ -80,13 +84,11 @@ class FakeShareDBPool {
   }
 }
 
-function makeCache(): {
-  cache: TripCache;
-  pool: FakeShareDBPool;
-  getTripCalls: () => number;
-} {
+function makeCache() {
   let getTripCalls = 0;
+  const getTrip = vi.fn(async () => ({ title: "REST snapshot" }));
   const rest = {
+    getTrip,
     getTripWithResources: async () => {
       getTripCalls++;
       return { geos: [] };
@@ -97,6 +99,7 @@ function makeCache(): {
     cache: new TripCache(rest, pool as unknown as ShareDBPool),
     pool,
     getTripCalls: () => getTripCalls,
+    getTrip,
   };
 }
 
@@ -140,6 +143,7 @@ describe("TripCache subscription lifecycle", () => {
     expect(client.listenerCount("closed")).toBe(0);
     expect(client.closeCalled).toBe(1);
     expect(pool.has("tripA")).toBe(false);
+    expect((await cache.read("tripA")).title).toBe("tripA snapshot 2");
   });
 
   it("does not evict a replacement client when invalidating an absent entry", async () => {
@@ -232,7 +236,7 @@ describe("TripCache subscription lifecycle", () => {
 
     const freshClient = pool.created.get("tripA")![1]!;
     expect(freshClient.submitCalled).toBe(1);
-    expect((await cache.get("tripA")).title).toBe("recovered mutation");
+    expect((await cache.read("tripA")).title).toBe("recovered mutation");
   });
 
   it("replaces an unsubscribed entry even when no close event was observed", async () => {
@@ -291,4 +295,130 @@ describe("TripCache subscription lifecycle", () => {
     expect(pool.has("tripA")).toBe(false);
     expect(pool.has("tripB")).toBe(false);
   });
+});
+
+describe("TripCache.read", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("clears the deadline on success and reads a new snapshot after a version gap", async () => {
+    const { cache, pool, getTripCalls } = makeCache();
+    const first = await cache.read("tripA");
+    expect(vi.getTimerCount()).toBe(0);
+    const client = pool.get("tripA");
+    client.emit("remoteOp", [], client.version + 2);
+    expect(pool.has("tripA")).toBe(false);
+    const fresh = await cache.read("tripA");
+    expect(fresh).not.toBe(first);
+    expect(fresh.title).toBe("tripA snapshot 2");
+    expect(getTripCalls()).toBe(2);
+  });
+
+  it("joins a write's subscribe, leaves REST uncached and warms the cache in the background", async () => {
+    const { cache, pool, getTrip, getTripCalls } = makeCache();
+    const client = pool.get("tripA");
+    const subscribe = client.subscribe.bind(client);
+    vi.spyOn(client, "subscribe").mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 6_000));
+      return subscribe();
+    });
+    const writeEntry = cache.getEntry("tripA");
+    await vi.advanceTimersByTimeAsync(0);
+    const read = cache.read("tripA");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect((await read).title).toBe("REST snapshot");
+    const next = cache.read("tripA");
+    await vi.advanceTimersByTimeAsync(1_000);
+    const entry = await writeEntry;
+    expect(await next).toBe(entry.snapshot);
+    expect(await cache.read("tripA")).toBe(entry.snapshot);
+    expect(entry.snapshot.title).toBe("tripA snapshot 1");
+    expect(client.subscribe).toHaveBeenCalledTimes(1);
+    expect(getTripCalls()).toBe(1);
+    expect(getTrip).toHaveBeenCalledTimes(1);
+  });
+
+  it("prefers a write acknowledged while the REST fallback is in flight", async () => {
+    const { cache, pool, getTrip: rest } = makeCache();
+    const client = pool.get("tripA");
+    const subscribe = client.subscribe.bind(client);
+    vi.spyOn(client, "subscribe").mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return subscribe();
+    });
+    const pending = Promise.withResolvers<{ title: string }>();
+    rest.mockReturnValueOnce(pending.promise);
+    const read = cache.read("tripA", 10);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(rest).toHaveBeenCalledWith("tripA");
+    await vi.advanceTimersByTimeAsync(10);
+    const entry = await cache.getEntry("tripA");
+    cache.applyLocalOp(
+      "tripA",
+      [{ p: ["title"], od: entry.snapshot.title, oi: "Updated" }],
+      entry.version + 1,
+    );
+    pending.resolve({ title: "Old" });
+    expect(await read).toBe(entry.snapshot);
+    expect(entry.snapshot.title).toBe("Updated");
+  });
+
+  it("filters the Queenstown REST fallback by day and includes the hotel index", async () => {
+    const { cache, pool, getTrip: rest } = makeCache();
+    const trip = structuredClone(queenstownTrip);
+    const sections = trip.itinerary.sections;
+    const hotel = sections.find((s) => s.type === "hotels")!.blocks.pop()!;
+    sections.find((s) => s.date === "2026-05-04")!.blocks.push(hotel);
+    rest.mockResolvedValueOnce(trip);
+    vi.spyOn(pool.get("tripA"), "subscribe").mockRejectedValueOnce(
+      new WanderlogError("timeout", "ws_timeout"),
+    );
+    const result = await getTrip({ tripCache: cache } as AppContext, {
+      trip_key: "tripA",
+      day: "day 2",
+    });
+    const text = result.content[0]!.text;
+    expect(text).toContain("May 4");
+    expect(text).not.toContain("May 3");
+    expect(text).toContain("[hotel #1] Rendezvous Heritage Hotel Queenstown");
+  });
+
+  it("handles and logs a late failure after returning REST data", async () => {
+    const { cache, pool } = makeCache();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(pool.get("tripA"), "subscribe").mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      throw new WanderlogError("closed", "ws_closed");
+    });
+    const read = cache.read("tripA", 10);
+    await vi.advanceTimersByTimeAsync(10);
+    expect((await read).title).toBe("REST snapshot");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(/^\[wanderdog\].*ws_closed/));
+  });
+
+  it.each(["ws_timeout", "subscribe_timeout"])("uses REST on early %s", async (code) => {
+    const { cache, pool, getTrip } = makeCache();
+    vi.spyOn(pool.get("tripA"), "subscribe").mockRejectedValue(new WanderlogError("timeout", code));
+    expect((await cache.read("tripA")).title).toBe("REST snapshot");
+    expect(getTrip).toHaveBeenCalledWith("tripA");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(["auth_expired", "not_found", "validation", "ws_closed", "version_gap"])(
+    "propagates %s unchanged",
+    async (code) => {
+      const { cache, pool, getTrip } = makeCache();
+      const error = new WanderlogError("failed", code);
+      vi.spyOn(pool.get("tripA"), "subscribe").mockRejectedValue(error);
+      await expect(cache.read("tripA")).rejects.toBe(error);
+      expect(getTrip).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
 });

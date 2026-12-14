@@ -1,3 +1,4 @@
+// Adapted from shaikhspeare/wanderlog-mcp PR #93 (8056607, MIT)
 import { applyOp, type Json0Op } from "../ot/apply.js";
 import { WanderlogError } from "../errors.js";
 import type { RestClient } from "../transport/rest.js";
@@ -34,6 +35,44 @@ export class TripCache {
   async get(tripKey: string): Promise<TripPlan> {
     const entry = await this.ensureEntry(tripKey);
     return entry.snapshot;
+  }
+
+  // Bound only the read's wait for live sync. The shared subscription and
+  // writes still use the configured WebSocket timeout (30s by default).
+  async read(tripKey: string, timeoutMs = 5_000): Promise<TripPlan> {
+    const warm = this.entries.get(tripKey);
+    if (warm?.client.isSubscribed) return warm.snapshot;
+
+    const subscription = this.ensureEntry(tripKey);
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), timeoutMs);
+    });
+    try {
+      const entry = await Promise.race([subscription, deadline]);
+      if (entry) return entry.snapshot;
+
+      // Keep warming the cache even after this reader switches to REST.
+      void subscription.catch((err: unknown) => {
+        const code = err instanceof WanderlogError ? err.code : "unknown";
+        console.error(`[wanderdog] Background trip subscription failed (${code})`);
+      });
+    } catch (err) {
+      // A shorter configured WebSocket timeout can beat the read deadline.
+      if (
+        !(err instanceof WanderlogError) ||
+        (err.code !== "ws_timeout" && err.code !== "subscribe_timeout")
+      )
+        throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+
+    // REST may predate a subscription or an acknowledged write that completed
+    // while the request was in flight. Prefer live data and never cache REST.
+    const fallback = await this.rest.getTrip(tripKey);
+    const entry = this.entries.get(tripKey);
+    return entry?.client.isSubscribed ? entry.snapshot : fallback;
   }
 
   async getEntry(tripKey: string): Promise<CacheEntry> {

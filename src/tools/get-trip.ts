@@ -1,3 +1,4 @@
+// Adapted from shaikhspeare/wanderlog-mcp PR #93 (8056607, MIT)
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError } from "../errors.js";
@@ -56,7 +57,7 @@ export async function getTrip(
     // The live copy applies our own ops untransformed, so it can drift from the
     // server when someone edits the trip at the same time.
     if (args.refresh) ctx.tripCache.invalidate(args.trip_key);
-    const trip = await ctx.tripCache.get(args.trip_key);
+    const trip = await ctx.tripCache.read(args.trip_key);
     const daySection = args.day ? resolveDay(trip, args.day) : undefined;
     const hotelIndices: number[][] = [];
     for (const { sectionIndex, blockIndex, index } of listBookings(trip, "hotel")) {
