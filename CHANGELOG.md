@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `wanderlog_get_trip` shows place opening hours when available in the detailed view. Adapted from lgf2111/wanderlog-mcp commit 4114265 (MIT).
+- `wanderlog_rename_trip` changes a trip's title. Adapted from lgf2111/wanderlog-mcp commit f8f23d3 (MIT).
+- `wanderlog_remove_checklist` deletes a whole checklist by exact title or `id:<blockId>`, optionally filtered by day. Untitled checklists require an ID. Adapted from lgf2111/wanderlog-mcp commit 796ee53 (MIT).
 - `wanderlog_backup_trip` saves itinerary sections and their blocks to a local JSON archive. Set `WANDERLOG_BACKUP_DIR` to keep archives on a persistent volume. The default is `~/.wanderlog-mcp/backups`, with files grouped by account. Archives can contain private trip details.
 - `wanderlog_restore_trip` restores those sections to the same trip with matching dates and schema version. First use `dry_run: true` to review changes. Applying them requires `confirm: true` and the `preview_token` for that trip version. The tool saves a safety backup before submitting changes. Restore updates individual sections, blocks, and fields. Pause collaborative editing during restore. A version conflict can still overwrite edits to the same field or deleted items. The tool reports conflicts and attempts to archive concurrent changes received before acknowledgement. Expenses, journal entries, trip settings, and attachment files are outside the scope. The restore design draws on shaikhspeare/wanderlog-mcp PR #95 (MIT), with account-scoped storage inspired by ajivatthamaka/wanderlog-mcp (MIT).
 - `wanderlog_add_hotel` accepts an optional `confirmation_number` and preserves leading zeroes. Adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).

@@ -1,3 +1,5 @@
+// Adapted from lgf2111/wanderlog-mcp commit f8f23d3 (MIT).
+// Adapted from lgf2111/wanderlog-mcp commit 796ee53 (MIT).
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { resolveTestTripKey } from "./test-trip.ts";
@@ -90,7 +92,7 @@ describe("MCP stdio server (smoke)", () => {
     expect(p.pid).toBeDefined();
   });
 
-  it("responds to tools/list with all 38 tools", async () => {
+  it("responds to tools/list with all registered tools", async () => {
     const p = startServer();
     await waitForReady(p);
     await initialize(p);
@@ -115,6 +117,7 @@ describe("MCP stdio server (smoke)", () => {
       "wanderlog_add_section",
       "wanderlog_add_transit",
       "wanderlog_annotate_place",
+      "wanderlog_backup_trip",
       "wanderlog_create_trip",
       "wanderlog_delete_section",
       "wanderlog_edit_expense",
@@ -132,18 +135,23 @@ describe("MCP stdio server (smoke)", () => {
       "wanderlog_list_trips",
       "wanderlog_move_block",
       "wanderlog_move_place",
+      "wanderlog_remove_checklist",
       "wanderlog_remove_expense",
       "wanderlog_remove_journal",
       "wanderlog_remove_note",
       "wanderlog_remove_place",
       "wanderlog_rename_day",
+      "wanderlog_rename_trip",
       "wanderlog_reorder_places",
       "wanderlog_reorder_sections",
+      "wanderlog_restore_trip",
       "wanderlog_search_guides",
       "wanderlog_search_hotels",
       "wanderlog_search_places",
       "wanderlog_set_checklist_item",
+      "wanderlog_update_hotel",
       "wanderlog_update_section",
+      "wanderlog_update_transit",
       "wanderlog_update_trip_dates",
     ]);
   });

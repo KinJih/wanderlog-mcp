@@ -1,3 +1,4 @@
+// Adapted from lgf2111/wanderlog-mcp commit 4114265 (MIT).
 import type { TripPlan } from "../../src/types.ts";
 
 // Minimal but representative fixture matching the shape seen in Phase 0 probe.
@@ -47,6 +48,7 @@ export const queenstownTrip: TripPlan = {
               rating: 4.2,
               user_ratings_total: 1194,
               international_phone_number: "+64 3 450 1500",
+              opening_hours: { weekday_text: ["Monday: Open 24 hours", "Tuesday: Closed"] },
               types: ["hotel", "conference_center", "wedding_venue"],
             },
             hotel: {
