@@ -66,3 +66,35 @@ describe("RestClient.searchPlacesAutocomplete", () => {
     expect(await search(undefined)).toEqual([]);
   });
 });
+
+describe("RestClient travel reads", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+  it("only GETs, and trip resources do not register views and encodes both direction IDs", async () => {
+    const client = new RestClient({
+      cookieHeader: "connect.sid=test",
+      baseUrl: "https://wanderlog.test",
+      wsBaseUrl: "wss://wanderlog.test",
+      userAgent: "test",
+    });
+    const resources = { distancesBetweenPlaces: {} };
+    const data = { walking: null };
+    const fetchSpy = vi.fn(async () =>
+      Response.json({ success: true, tripPlan: {}, resources, data }),
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+    await client.getTrip("key/a");
+    expect(await client.getTripResources("key/a")).toEqual(resources);
+    expect(await client.getDistanceInfo("a & b", "c/d")).toEqual(data);
+    const tripUrl = "https://wanderlog.test/api/tripPlans/key%2Fa?clientSchemaVersion=2";
+    const viewUrl = `${tripUrl}&registerView=true`;
+    const encoded = encodeURIComponent('{"fromPlace":{"id":"a & b"},"toPlace":{"id":"c/d"}}');
+    const get = expect.objectContaining({ method: "GET" });
+    expect(fetchSpy.mock.calls).toEqual([
+      [viewUrl, get],
+      [tripUrl, get],
+      [`https://wanderlog.test/api/directions/allDistanceInfoForPlace/v2?data=${encoded}`, get],
+    ]);
+  });
+});

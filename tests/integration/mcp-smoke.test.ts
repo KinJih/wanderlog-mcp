@@ -127,6 +127,7 @@ describe("MCP stdio server (smoke)", () => {
       "wanderlog_edit_note",
       "wanderlog_get_block_json",
       "wanderlog_get_guide",
+      "wanderlog_get_travel_times",
       "wanderlog_get_trip",
       "wanderlog_get_trip_forwarding_email",
       "wanderlog_get_trip_url",

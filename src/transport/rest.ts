@@ -1,3 +1,4 @@
+// Adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT)
 import type { Config } from "../config.js";
 import {
   WanderlogAuthError,
@@ -6,6 +7,8 @@ import {
   WanderlogNotFoundError,
 } from "../errors.js";
 import type {
+  DistanceInfo,
+  TripResources,
   Geo,
   GeoWithGoodGuides,
   GuidesForGeoResponse,
@@ -115,19 +118,36 @@ export class RestClient {
   }
 
   async getTripWithResources(tripKey: string): Promise<{ tripPlan: TripPlan; geos: Geo[] }> {
-    const env = await this.request<
-      Envelope<{
-        tripPlan?: TripPlan;
-        resources?: { geos?: Geo[] };
-      }>
-    >(
-      "GET",
-      `/api/tripPlans/${encodeURIComponent(tripKey)}?clientSchemaVersion=2&registerView=true`,
-    );
+    const env = await this.readTrip(tripKey, true);
     if (!env.tripPlan) {
       throw new WanderlogNotFoundError("Trip", tripKey);
     }
     return { tripPlan: env.tripPlan, geos: env.resources?.geos ?? [] };
+  }
+
+  private readTrip(tripKey: string, registerView: boolean) {
+    return this.request<Envelope<{ tripPlan?: TripPlan; resources?: TripResources }>>(
+      "GET",
+      `/api/tripPlans/${encodeURIComponent(tripKey)}?clientSchemaVersion=2${registerView ? "&registerView=true" : ""}`,
+    );
+  }
+
+  // Resources only: unlike the cold trip load this does not register a view.
+  async getTripResources(tripKey: string): Promise<TripResources> {
+    const env = await this.readTrip(tripKey, false);
+    if (env.success === false)
+      throw new WanderlogError("Trip resources unavailable", "request_failed");
+    return env.resources ?? {};
+  }
+
+  async getDistanceInfo(fromPlaceId: string, toPlaceId: string): Promise<DistanceInfo> {
+    const data = JSON.stringify({ fromPlace: { id: fromPlaceId }, toPlace: { id: toPlaceId } });
+    const env = await this.request<Envelope<{ data?: DistanceInfo }>>(
+      "GET",
+      `/api/directions/allDistanceInfoForPlace/v2?data=${encodeURIComponent(data)}`,
+    );
+    if (env.success === false) throw new WanderlogError("Directions unavailable", "request_failed");
+    return env.data ?? {};
   }
 
   async searchPlacesAutocomplete(args: {
