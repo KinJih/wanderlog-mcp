@@ -107,7 +107,10 @@ function pad(n: number): string {
 
 function outOfRange(trip: TripPlan, detail: string): WanderlogValidationError {
   return new WanderlogValidationError(`Day reference out of range: ${detail}`, {
-    hint: `Trip "${trip.title}" runs ${trip.startDate} to ${trip.endDate} (${trip.days} days).`,
+    hint:
+      trip.startDate && trip.endDate
+        ? `Trip "${trip.title}" runs ${trip.startDate} to ${trip.endDate} (${trip.days} days).`
+        : "Choose a day from the trip's day-by-day plan.",
     followUps: [
       `Call wanderlog_get_trip with trip_key "${trip.key}" (no day filter) to see the available dates, then retry with a valid day.`,
     ],

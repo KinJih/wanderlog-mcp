@@ -71,90 +71,152 @@ describe("wanderlog_check_conflicts", () => {
     expect(text).toMatch(/Summary: 0 errors, 0 warnings, 0 info$/);
   });
   it.each([
-    [undefined, "10:00"],
+    ["24:00", "10:00"],
     ["25:00", "11:00"],
     ["09:00", "09:60"],
     ["09:00", "09:00"],
   ])("rejects %s to %s", async (start, end) => {
     expect(await run([day(first, stop("Cafe", start, end))])).toContain("error invalid_time: Cafe");
   });
-  it.each([undefined, "day 1", "Nov 14"])(
-    "checks an overnight tail with filter %s",
-    async (filter) => {
-      const text = await run(
-        [
-          day(first, stop("Club", "22:00", "01:00")),
-          day(second, stop("Taxi", "00:30"), stop("Hotel", "01:00", "02:00")),
-        ],
-        filter,
-      );
-      if (filter !== "Nov 14")
-        expect(text).toContain("info overnight: Club possibly ends after midnight");
-      expect(text).toMatch(/Club(?: on 2025-11-13)? overlaps Taxi/);
-      expect(text).not.toMatch(/invalid_time|Hotel/);
-    },
-  );
-  it.each(["day 2", second, "Nov 14"])("limits findings to %s", async (filter) => {
+  it.each([
+    [undefined, "10:00"],
+    ["10:00", undefined],
+  ])("treats %s to %s as a point", async (start, end) => {
+    const text = await run([day(first, stop("Cafe", start, end), stop("Park", "10:00"))]);
+    expect(text).toContain("Cafe overlaps Park");
+    expect(text).not.toContain("invalid_time");
+  });
+  it.each([
+    ["day 1", true],
+    ["Nov 14", false],
+  ] as const)("checks overnight travel on %s", async (filter, evening) => {
     const text = await run(
-      [day(first, stop("Hidden", "25:00")), day(second, stop("Visible", "26:00"))],
+      [
+        day(
+          first,
+          {
+            ...train,
+            depart: { date: first, time: "22:00" },
+            arrive: { date: second, time: "01:00" },
+          },
+          stop("Evening", "23:00"),
+        ),
+        day(second, stop("Taxi", "00:30"), stop("Walk", "01:00")),
+      ],
       filter,
     );
-    expect(text).toContain("Visible");
-    expect(text).not.toContain("Hidden");
+    expect(text).toMatch(/overlaps Taxi/);
+    expect(text.includes("Evening")).toBe(evening);
+    expect(text).not.toMatch(/date_mismatch|Walk/);
   });
-  it("checks both endpoint dates against the day", async () => {
+  it("retains overnight tails and distinct legs without an arrival day section", async () => {
     const text = await run([
-      day(second, train, {
-        type: "flight",
+      day(first, stop("Club", "22:00", "01:00")),
+      {
+        type: "flights",
+        blocks: [
+          {
+            type: "flight",
+            id: 1,
+            depart: { date: first, time: "23:00" },
+            arrive: { date: second, time: "02:00" },
+          },
+          {
+            ...train,
+            depart: { date: second, time: "00:30" },
+            arrive: { date: second, time: "03:00" },
+          },
+        ],
+      },
+    ]);
+    expect(text).toContain("info overnight: Club");
+    expect(text).toContain("flight #1 on 2025-11-13 overlaps train Express");
+    expect(text).toMatch(/Summary: 3 errors, 0 warnings, 1 info$/);
+  });
+  it("attributes invalid arrival clocks to the local arrival date", async () => {
+    const text = await run(
+      [
+        day(first, { ...train, arrive: { date: second + "T00:30:00+08:00", time: "9:5" } }),
+        day(second),
+      ],
+      second,
+    );
+    expect(text).toContain("invalid_time: train Express has invalid arrival");
+  });
+  it.each([
+    [first, "08:00", false, "warning arrival_before_departure"],
+    ["2025-11-10", "08:00", true, "error arrival_before_departure"],
+    [first, "09:00", false, "warning arrival_before_departure"],
+    [first, "09:00", true, "No conflicts found"],
+  ] as const)(
+    "checks flight arrival %s %s with override %s",
+    async (date, time, allow, expected) => {
+      const flight = {
+        type: "flight" as const,
         id: 2,
-        flightInfo: { number: "XY42" },
-        depart: { date: second },
-        arrive: { date: "2025-11-15" },
-      }),
+        depart: train.depart,
+        arrive: { date, time },
+        allow_local_time_reversal: allow,
+      };
+      expect(await run([{ type: "flights", blocks: [flight] }])).toContain(expected);
+    },
+  );
+  it("checks partial reservations and misplaced departures despite malformed neighbors", async () => {
+    const text = await run([
+      { type: "transit" } as Section,
+      day(second, null as unknown as Block, {} as Block, train),
+      {
+        type: "transit",
+        blocks: [{ ...train, depart: undefined, arrive: { date: "2025-11-16" } }],
+      },
     ]);
     expect(text).toContain("date_mismatch: train Express departure");
-    expect(text).toContain("date_mismatch: flight XY42 arrival");
-  });
-  it("compares reservations in a separate section with visits", async () => {
-    expect(
-      await run(
-        [{ type: "transit", blocks: [train] }, day(first, stop("Park", "09:15", "11:00"))],
-        first,
-      ),
-    ).toContain("train Express overlaps Park");
+    expect(text).toContain("outside_trip: train Express arrival");
   });
   it.each([
-    [first, "warning"],
-    ["2025-11-10", "error"],
-  ])("checks a reversed leg arriving %s", async (date, severity) => {
-    expect(
-      await run([{ type: "transit", blocks: [{ ...train, arrive: { date, time: "08:00" } }] }]),
-    ).toContain(severity + " arrival_before_departure");
-  });
-  it("respects an explicit local time reversal override", async () => {
-    const flight = {
-      type: "flight" as const,
-      id: 2,
-      depart: train.depart,
-      arrive: { date: first, time: "08:00" },
-      allow_local_time_reversal: true,
-    };
-    expect(await run([day(first, flight)])).toContain("No conflicts found.");
-  });
-  it.each([
+    [first, "2025-11-15T10:00:00-11:00", "No conflicts found"],
+    [first, first, "invalid_stay: hotel (unnamed)"],
+    [second, first, "invalid_stay: hotel (unnamed)"],
+    ["2025-02-30", second, "invalid_date"],
     ["2025-11-12", second, "outside_trip"],
-    [second, first, "invalid_stay"],
-    [second, "2025-11-15", "outside_stay"],
-  ])("checks stay %s to %s", async (checkIn, checkOut, kind) => {
+  ] as const)("checks unnamed hotel %s to %s", async (checkIn, checkOut, expected) => {
+    const hotel = { type: "place", id: 1, hotel: { checkIn, checkOut } };
+    expect(await run([{ type: "hotels", blocks: [hotel] }])).toContain(expected);
+  });
+  it.each([
+    ["", second, "2025-11-15"],
+    [first, "", "2025-11-12"],
+    [null, undefined, undefined],
+  ] as const)("uses available bounds %s and %s", async (startDate, endDate, outside) => {
+    const trip = Object.assign(
+      bookingTrip(day(first), day(second), ...(outside ? [day(outside)] : [])),
+      { startDate, endDate },
+    );
+    const { ctx } = mockBookingContext(trip);
+    const check = async (day?: string) =>
+      (await checkConflicts(ctx, { trip_key: trip.key, day })).content[0]!.text;
+    expect((await check()).match(/outside_trip/g) ?? []).toHaveLength(outside ? 1 : 0);
+    expect(await check("day 9")).toContain("Choose a day");
+  });
+  it.each([
+    ["09:00", 500, "time_overlap", 20, 124730],
+    ["25:00", 150, "invalid_time", 100, 51],
+  ] as const)("bounds dense output for %s", async (time, n, kind, count, omitted) => {
+    const text = await run([
+      day(first, ...Array.from({ length: n }, () => stop("A".repeat(1000), time, "12:00"))),
+    ]);
+    expect(text.match(new RegExp(kind, "g"))).toHaveLength(count);
+    expect(text).toContain(`truncated: ${omitted} more issues omitted`);
+    expect(text.length).toBeLessThan(30000);
+  });
+  it("flags a hotel listed before check-in", async () => {
     const hotel = {
-      ...stop("Inn"),
-      hotel: { checkIn, checkOut, travelerNames: [], confirmationNumber: null },
+      checkIn: second,
+      checkOut: "2025-11-15",
+      travelerNames: [],
+      confirmationNumber: null,
     };
-    expect(
-      await run([
-        kind === "outside_stay" ? day(first, hotel) : { type: "hotels", blocks: [hotel] },
-      ]),
-    ).toContain(kind + ": Inn");
+    expect(await run([day(first, { ...stop("Inn"), hotel })])).toContain("outside_stay: Inn");
   });
   it("reports a day beyond the trip and counts untimed places", async () => {
     const text = await run([
