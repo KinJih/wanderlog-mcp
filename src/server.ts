@@ -28,6 +28,11 @@ import {
 } from "./tools/update-hotel.js";
 import { addNote, addNoteDescription, addNoteInputSchema } from "./tools/add-note.js";
 import { addPlace, addPlaceDescription, addPlaceInputSchema } from "./tools/add-place.js";
+import {
+  checkConflicts,
+  checkConflictsDescription,
+  checkConflictsInputSchema,
+} from "./tools/check-conflicts.js";
 import { createTrip, createTripDescription, createTripInputSchema } from "./tools/create-trip.js";
 import { getTrip, getTripDescription, getTripInputSchema } from "./tools/get-trip.js";
 import { getTripUrl, getTripUrlDescription, getTripUrlInputSchema } from "./tools/get-trip-url.js";
@@ -302,6 +307,19 @@ export function buildServer(ctx: AppContext): McpServer {
       inputSchema: getTripInputSchema,
     },
     requireAuth(ctx, async (args) => getTrip(ctx, args as Parameters<typeof getTrip>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_check_conflicts",
+    {
+      title: "Check itinerary scheduling conflicts",
+      description: checkConflictsDescription,
+      inputSchema: checkConflictsInputSchema,
+      annotations: { readOnlyHint: true, destructiveHint: false },
+    },
+    requireAuth(ctx, async (args) =>
+      checkConflicts(ctx, args as Parameters<typeof checkConflicts>[1]),
+    ),
   );
 
   server.registerTool(

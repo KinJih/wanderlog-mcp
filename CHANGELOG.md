@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `wanderlog_check_conflicts` checks a trip or one day for scheduling overlaps, invalid times, and booking date conflicts without changing the itinerary. Adapted from shaikhspeare/wanderlog-mcp PR #94 (Drakodelic, MIT).
 - `wanderlog_get_trip` shows place opening hours when available in the detailed view. Adapted from lgf2111/wanderlog-mcp commit 4114265 (MIT).
 - `wanderlog_rename_trip` changes a trip's title. Adapted from lgf2111/wanderlog-mcp commit f8f23d3 (MIT).
 - `wanderlog_remove_checklist` deletes a whole checklist by exact title or `id:<blockId>`, optionally filtered by day. Untitled checklists require an ID. Adapted from lgf2111/wanderlog-mcp commit 796ee53 (MIT).
