@@ -127,6 +127,15 @@ function hash(snapshot: Snapshot) {
   return createHash("sha256").update(JSON.stringify(snapshot)).digest("hex");
 }
 
+async function checkBackupDirectory(directory: string) {
+  const info = await lstat(directory);
+  const uid = process.getuid?.();
+  if (!info.isDirectory() || info.isSymbolicLink() || (uid !== undefined && info.uid !== uid)) {
+    throw new Error("Unsafe backup directory");
+  }
+  return info;
+}
+
 async function saveBackup(ctx: AppContext, trip: TripPlan, tripVersion: number) {
   const backupId = randomUUID();
   const { dir, path } = backupPath(ctx, backupId);
@@ -146,11 +155,9 @@ async function saveBackup(ctx: AppContext, trip: TripPlan, tripVersion: number) 
   const snapshot = parsed.data;
   const body = JSON.stringify({ snapshot, sha256: hash(snapshot) });
   try {
-    const uid = process.getuid?.();
     for (const directory of [dirname(dir), dir]) {
       await mkdir(directory, { recursive: true, mode: 0o700 });
-      const info = await lstat(directory);
-      if (!info.isDirectory() || info.uid !== uid) throw new Error("Unsafe backup directory");
+      const info = await checkBackupDirectory(directory);
       if (directory === dir && info.mode & 0o077) await chmod(dir, 0o700);
     }
     await writeFile(path, body, {
@@ -167,12 +174,18 @@ async function saveBackup(ctx: AppContext, trip: TripPlan, tripVersion: number) 
 async function loadBackup(ctx: AppContext, id: string) {
   const parsedId = restoreTripInputSchema.backup_id.safeParse(id);
   if (!parsedId.success) throw new WanderlogValidationError("Invalid backup ID.");
-  const { path } = backupPath(ctx, parsedId.data);
+  const { dir, path } = backupPath(ctx, parsedId.data);
   let raw: unknown;
   try {
+    await checkBackupDirectory(dirname(dir));
+    await checkBackupDirectory(dir);
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
-      if (!(await file.stat()).isFile()) throw new Error("Expected a regular file");
+      const info = await file.stat();
+      const uid = process.getuid?.();
+      if (!info.isFile() || (uid !== undefined && info.uid !== uid) || info.mode & 0o022) {
+        throw new Error("Unsafe backup file");
+      }
       raw = JSON.parse(await file.readFile("utf8")) as unknown;
     } finally {
       await file.close();
@@ -210,12 +223,12 @@ const previewKey = randomBytes(32);
 // Address existing sections and blocks by identity so JSON0 can transform
 // unrelated concurrent inserts and edits independently of this restore.
 function planRestore(currentTrip: TripPlan, replacement: Section[]) {
-  for (const { blocks } of replacement) {
+  const previous = currentTrip.itinerary.sections;
+  for (const { blocks } of [...previous, ...replacement]) {
     if (new Set(blocks.map((block) => block.id)).size !== blocks.length) {
       throw new WanderlogValidationError("Cannot restore a list with duplicate IDs.");
     }
   }
-  const previous = currentTrip.itinerary.sections;
   const counts = () => ({ added: 0, removed: 0, moved: 0, modified: 0 });
   const changes = {
     sections: counts(),

@@ -5,6 +5,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  rename,
   rm,
   stat,
   symlink,
@@ -103,19 +104,32 @@ it.each([
   expect(await readdir(backupDir)).toEqual([]);
 });
 
-it.each(["root", "account"])("refuses a symlinked backup %s", async (kind) => {
-  const { ctx } = setup();
-  const target = join(backupDir, "target");
-  await mkdir(target);
-  const link = join(backupDir, kind === "root" ? "linked" : String(ctx.userId));
-  await symlink(target, link, "dir");
-  if (kind === "root") ctx.config.backupDir = link;
-  expect(await backupTrip(ctx, { trip_key })).toMatchObject({
-    isError: true,
-    content: [{ text: "Could not save the local trip backup." }],
-  });
-  expect(await readdir(target)).toEqual([]);
-});
+it.each(["root", "account", "account on restore"])(
+  "refuses a symlinked backup %s",
+  async (kind) => {
+    const { ctx } = setup();
+    const target = join(backupDir, "target");
+    const link = join(backupDir, kind === "root" ? "linked" : String(ctx.userId));
+    if (kind === "account on restore") {
+      const { backup_id } = await createBackup(ctx);
+      await rename(link, target);
+      await symlink(target, link, "dir");
+      expect(await restoreTrip(ctx, { trip_key, backup_id, dry_run: true })).toMatchObject({
+        isError: true,
+        content: [{ text: "Could not read the local trip backup." }],
+      });
+      return;
+    }
+    await mkdir(target);
+    await symlink(target, link, "dir");
+    if (kind === "root") ctx.config.backupDir = link;
+    expect(await backupTrip(ctx, { trip_key })).toMatchObject({
+      isError: true,
+      content: [{ text: "Could not save the local trip backup." }],
+    });
+    expect(await readdir(target)).toEqual([]);
+  },
+);
 
 it("persists the changed itinerary before restoring sections via one ShareDB submit", async () => {
   const { ctx, entry, client, submit } = setup();
@@ -306,21 +320,25 @@ it.each(["insert", "same field", "lost ack"])(
   },
 );
 
-it.each(["current", "inserted"])("refuses duplicate block IDs in a %s section", async (kind) => {
-  const { ctx, entry, submit } = setup();
-  const cleanBackup = kind === "current" ? await createBackup(ctx) : undefined;
-  const sections = entry.snapshot.itinerary.sections;
-  const blocks = sections[4]!.blocks;
-  blocks.push(structuredClone(blocks[0]!));
-  const { backup_id } = cleanBackup ?? (await createBackup(ctx));
-  if (kind === "inserted") sections.splice(4, 1);
-  const result = await restoreTrip(ctx, { trip_key, backup_id, dry_run: true });
-  expect(result).toMatchObject({
-    isError: true,
-    content: [{ text: "Cannot restore a list with duplicate IDs." }],
-  });
-  expect(submit).not.toHaveBeenCalled();
-});
+it.each(["current", "inserted", "removed"])(
+  "refuses duplicate block IDs in a %s section",
+  async (kind) => {
+    const { ctx, entry, submit } = setup();
+    const cleanBackup = kind === "inserted" ? undefined : await createBackup(ctx);
+    const sections = entry.snapshot.itinerary.sections;
+    if (kind === "removed") sections[4]!.id = -1;
+    const blocks = sections[4]!.blocks;
+    blocks.push(structuredClone(blocks[0]!));
+    const { backup_id } = cleanBackup ?? (await createBackup(ctx));
+    if (kind === "inserted") sections.splice(4, 1);
+    const result = await restoreTrip(ctx, { trip_key, backup_id, dry_run: true });
+    expect(result).toMatchObject({
+      isError: true,
+      content: [{ text: "Cannot restore a list with duplicate IDs." }],
+    });
+    expect(submit).not.toHaveBeenCalled();
+  },
+);
 
 it("reports a version gap even when the refreshed itinerary matches", async () => {
   const { ctx, entry, refreshAfterSubmit } = setup();
