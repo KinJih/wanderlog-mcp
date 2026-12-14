@@ -1,3 +1,4 @@
+// Adapted from shaikhspeare/wanderlog-mcp PR #93 (8056607, MIT)
 import { describe, expect, it } from "vitest";
 import type { AppContext } from "../../src/context.ts";
 import { getTrip } from "../../src/tools/get-trip.ts";
@@ -16,8 +17,8 @@ function makeContext(): { ctx: AppContext; calls: string[] } {
   const ctx = {
     tripCache: {
       invalidate: (key: string) => calls.push(`invalidate:${key}`),
-      get: async (key: string) => {
-        calls.push(`get:${key}`);
+      read: async (key: string) => {
+        calls.push(`read:${key}`);
         return trip;
       },
     },
@@ -29,13 +30,13 @@ describe("getTrip refresh", () => {
   it("reads the live copy by default", async () => {
     const { ctx, calls } = makeContext();
     await getTrip(ctx, { trip_key: "T" });
-    expect(calls).toEqual(["get:T"]);
+    expect(calls).toEqual(["read:T"]);
   });
 
   it("drops the live copy before reading when refresh is set", async () => {
     const { ctx, calls } = makeContext();
     const result = await getTrip(ctx, { trip_key: "T", refresh: true });
     expect(result.isError).toBeUndefined();
-    expect(calls).toEqual(["invalidate:T", "get:T"]);
+    expect(calls).toEqual(["invalidate:T", "read:T"]);
   });
 });

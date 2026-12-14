@@ -1,3 +1,4 @@
+// Adapted from shaikhspeare/wanderlog-mcp PR #93 (8056607, MIT)
 import { vi } from "vitest";
 import type { AppContext } from "../../../src/context.ts";
 import { applyOp, type Json0Op } from "../../../src/ot/apply.ts";
@@ -44,6 +45,7 @@ export function mockBookingContext(trip: TripPlan) {
   const cache = {
     getEntry: vi.fn(async () => currentEntry),
     get: vi.fn(async () => currentEntry.snapshot),
+    read: vi.fn(async () => currentEntry.snapshot),
     applyLocalOp: vi.fn((_key: string, ops: Json0Op[], version: number) => {
       currentEntry.snapshot = applyOp(currentEntry.snapshot, ops);
       currentEntry.version = version;
