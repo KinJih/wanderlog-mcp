@@ -3,9 +3,9 @@
 // Both sources carry Copyright (c) 2026 shaikhspeare. See LICENSE.
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdir, open, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
@@ -72,7 +72,7 @@ function backupPath(ctx: AppContext, id: string) {
 const sensitiveField =
   /^(?:auth|headers|session)$|authorization|cookie|token|password|passwd|credential|secret|api[_-]?key|session[_-]?(?:id|key)|(?:edit|view|suggest)[_-]?key/i;
 const sensitiveText =
-  /connect\.sid|WANDERLOG_COOKIE|\b(?:bearer|basic)\s+[a-z\d+/_-]{8,}|(?:authorization|cookie|token|password|passwd|credential|secret|api[_-]?key)\s*[:=]|:\/\/[^/\s]+:[^/\s]+@/i;
+  /connect\.sid|WANDERLOG_COOKIE|\b(?:bearer|basic)\s+[a-z\d+/_~.=-]{20,}|(?:authorization|cookie|token|password|passwd|credential|secret|api[ _-]?key)\s*[:=]\s*\S{8,}|:\/\/[^/\s]+:[^/\s]+@|-----BEGIN [A-Z ]*PRIVATE KEY-----/i;
 
 // Keep the archive free of transport state and reject recognizable credentials
 // in itinerary content. Refuse the backup rather than silently losing data.
@@ -89,6 +89,14 @@ function assertCredentialFree(ctx: AppContext, value: unknown, trip?: TripPlan) 
           part.trim(),
         );
       if (match) secrets.push(match[1]);
+    }
+  }
+  for (const secret of [...secrets]) {
+    if (!secret) continue;
+    try {
+      secrets.push(decodeURIComponent(secret));
+    } catch {
+      // Keep the raw value if it has invalid percent encoding.
     }
   }
 
@@ -138,7 +146,13 @@ async function saveBackup(ctx: AppContext, trip: TripPlan, tripVersion: number) 
   const snapshot = parsed.data;
   const body = JSON.stringify({ snapshot, sha256: hash(snapshot) });
   try {
-    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const uid = process.getuid?.();
+    for (const directory of [dirname(dir), dir]) {
+      await mkdir(directory, { recursive: true, mode: 0o700 });
+      const info = await lstat(directory);
+      if (!info.isDirectory() || info.uid !== uid) throw new Error("Unsafe backup directory");
+      if (directory === dir && info.mode & 0o077) await chmod(dir, 0o700);
+    }
     await writeFile(path, body, {
       flag: "wx",
       mode: 0o600,
@@ -196,6 +210,11 @@ const previewKey = randomBytes(32);
 // Address existing sections and blocks by identity so JSON0 can transform
 // unrelated concurrent inserts and edits independently of this restore.
 function planRestore(currentTrip: TripPlan, replacement: Section[]) {
+  for (const { blocks } of replacement) {
+    if (new Set(blocks.map((block) => block.id)).size !== blocks.length) {
+      throw new WanderlogValidationError("Cannot restore a list with duplicate IDs.");
+    }
+  }
   const previous = currentTrip.itinerary.sections;
   const counts = () => ({ added: 0, removed: 0, moved: 0, modified: 0 });
   const changes = {

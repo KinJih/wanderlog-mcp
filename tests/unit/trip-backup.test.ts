@@ -1,5 +1,15 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -57,6 +67,9 @@ async function preview(ctx: ReturnType<typeof setup>["ctx"], backup_id: string) 
 
 it("stores a private itinerary-only archive without submitting a write", async () => {
   const { ctx, submit } = setup();
+  const accountDir = join(backupDir, String(ctx.userId));
+  await mkdir(accountDir);
+  await chmod(accountDir, 0o755);
   const backup = await createBackup(ctx);
   const archive = await readFile(backup.path, "utf8");
   expect(archive).not.toMatch(
@@ -64,30 +77,44 @@ it("stores a private itinerary-only archive without submitting a write", async (
   );
   expect(JSON.parse(archive).snapshot.sections).toEqual(mixedBlocksTrip.itinerary.sections);
   expect((await stat(backup.path)).mode & 0o777).toBe(0o600);
+  expect((await stat(accountDir)).mode & 0o777).toBe(0o700);
   expect(submit).not.toHaveBeenCalled();
 });
 
 it.each([
-  { access_token: "unrecognized-secret" },
-  { text: { ops: [{ insert: "Copied mock-session: s%3Amock-session" }] } },
-])("rejects credential-bearing itinerary data before creating a file", async (extra) => {
+  ["encoded session", "Copied mock-session: s%3Amock-session", true],
+  ["decoded session", "Copied mock-session: s:mock-session", true],
+  ["private key", "-----BEGIN RSA PRIVATE KEY-----", true],
+  ["password", "password: hunter2hunter", true],
+  ["bearer", "Authorization: Bearer abcdefghijklmnopqrstuvwx", true],
+  ["benign secret label", "Secret: hidden beach", false],
+  ["benign basic description", "Basic breakfast included", false],
+])("checks notes containing %s before backing up", async (_label, insert, blocked) => {
   const { ctx, entry } = setup();
-  Object.assign(entry.snapshot.itinerary.sections[0]!, extra);
+  entry.snapshot.itinerary.sections[0]!.blocks.push({
+    id: 123,
+    type: "note",
+    text: { ops: [{ insert }] },
+  });
   const result = await backupTrip(ctx, { trip_key });
-  expect(result.isError).toBe(true);
-  expect(result.content[0]!.text).not.toContain("unrecognized-secret");
+  expect(result.isError).toBe(blocked ? true : undefined);
+  if (!blocked) return;
+  expect(result.content[0]!.text).toBe("Backup contains possible credentials in itinerary data.");
   expect(await readdir(backupDir)).toEqual([]);
 });
 
-it.each([undefined, false])("requires explicit confirmation (%s)", async (confirm) => {
-  const { ctx, cache, submit } = setup();
-  const result = await restoreTrip(ctx, { trip_key, backup_id: "unused", confirm });
-  expect(result).toMatchObject({
+it.each(["root", "account"])("refuses a symlinked backup %s", async (kind) => {
+  const { ctx } = setup();
+  const target = join(backupDir, "target");
+  await mkdir(target);
+  const link = join(backupDir, kind === "root" ? "linked" : String(ctx.userId));
+  await symlink(target, link, "dir");
+  if (kind === "root") ctx.config.backupDir = link;
+  expect(await backupTrip(ctx, { trip_key })).toMatchObject({
     isError: true,
-    content: [{ text: expect.stringContaining("confirm: true") }],
+    content: [{ text: "Could not save the local trip backup." }],
   });
-  expect(cache.getEntry).not.toHaveBeenCalled();
-  expect(submit).not.toHaveBeenCalled();
+  expect(await readdir(target)).toEqual([]);
 });
 
 it("persists the changed itinerary before restoring sections via one ShareDB submit", async () => {
@@ -135,11 +162,19 @@ it.each([
   "changed account",
   "tampered backup",
   "unsafe current state",
-  "stale version",
 ])("refuses to submit for %s", async (problem) => {
-  const { ctx, entry, client, submit } = setup();
+  const { ctx, entry, submit } = setup();
   const { backup_id, path } = await createBackup(ctx);
   entry.snapshot.itinerary.sections[0]!.heading = "Changed after backup";
+  if (problem === "unsafe current state") {
+    Object.assign(entry.snapshot.itinerary.sections[0]!, { access_token: "unrecognized-secret" });
+    expect(await restoreTrip(ctx, { trip_key, backup_id, dry_run: true })).toMatchObject({
+      isError: true,
+      content: [{ text: "Backup contains an unsafe itinerary field." }],
+    });
+    expect(submit).not.toHaveBeenCalled();
+    return;
+  }
   const { preview_token } = await preview(ctx, backup_id);
   switch (problem) {
     case "other trip":
@@ -156,14 +191,6 @@ it.each([
         path,
         (await readFile(path, "utf8")).replace('"heading":"Notes"', '"heading":"Tampered"'),
       );
-      break;
-    case "unsafe current state":
-      Object.assign(entry.snapshot.itinerary.sections[0]!, {
-        headers: { Authorization: "Bearer private" },
-      });
-      break;
-    case "stale version":
-      client.version += 1;
       break;
   }
   const result = await restoreTrip(ctx, { trip_key, backup_id, confirm: true, preview_token });
@@ -198,7 +225,7 @@ it("rejects a fallback edit link when only trip.key is present", async () => {
   expect(await readdir(backupDir)).toEqual([]);
 });
 
-it("allows preference cookies on backup and restore while still rejecting the session", async () => {
+it("allows preference cookies on backup and restore", async () => {
   const { ctx, entry } = setup();
   ctx.config.cookieHeader += "; lang=en; flag=1";
   const { backup_id } = await createBackup(ctx);
@@ -213,8 +240,6 @@ it("allows preference cookies on backup and restore while still rejecting the se
       })
     ).isError,
   ).toBeUndefined();
-  entry.snapshot.itinerary.sections[0]!.heading = "s%3Amock-session";
-  expect((await backupTrip(ctx, { trip_key })).isError).toBe(true);
 });
 
 it("reconciles moved, added and removed sections and blocks in one submit", async () => {
@@ -281,13 +306,19 @@ it.each(["insert", "same field", "lost ack"])(
   },
 );
 
-it("refuses an ambiguous block identity before submitting", async () => {
+it.each(["current", "inserted"])("refuses duplicate block IDs in a %s section", async (kind) => {
   const { ctx, entry, submit } = setup();
-  const { backup_id } = await createBackup(ctx);
-  const blocks = entry.snapshot.itinerary.sections[4]!.blocks;
+  const cleanBackup = kind === "current" ? await createBackup(ctx) : undefined;
+  const sections = entry.snapshot.itinerary.sections;
+  const blocks = sections[4]!.blocks;
   blocks.push(structuredClone(blocks[0]!));
+  const { backup_id } = cleanBackup ?? (await createBackup(ctx));
+  if (kind === "inserted") sections.splice(4, 1);
   const result = await restoreTrip(ctx, { trip_key, backup_id, dry_run: true });
-  expect(result.isError).toBe(true);
+  expect(result).toMatchObject({
+    isError: true,
+    content: [{ text: "Cannot restore a list with duplicate IDs." }],
+  });
   expect(submit).not.toHaveBeenCalled();
 });
 
@@ -344,42 +375,48 @@ it("previews changes without submitting or creating a safety file", async () => 
   expect(await readdir(dirname(path))).toEqual([`${backup_id}.json`]);
 });
 
-it.each(["version", "content", "backup", "missing token", "missing approval", "mixed flags"])(
-  "rejects confirmation with %s before writing",
-  async (problem) => {
-    const { ctx, entry, client, submit } = setup();
-    const { backup_id, path } = await createBackup(ctx);
-    const other = await createBackup(ctx);
-    entry.snapshot.itinerary.sections[0]!.heading = "Change";
-    const { preview_token } = await preview(ctx, backup_id);
-    if (problem === "version") entry.version = ++client.version;
-    if (problem === "content") entry.snapshot.itinerary.sections[0]!.heading = "Different";
-    const result = await restoreTrip(ctx, {
-      trip_key,
-      backup_id: problem === "backup" ? other.backup_id : backup_id,
-      preview_token: problem === "missing token" ? undefined : preview_token,
-      confirm: problem !== "missing approval",
-      dry_run: problem === "mixed flags",
-    });
-    expect(result.isError).toBe(true);
-    expect(submit).not.toHaveBeenCalled();
-    expect(await readdir(dirname(path))).toHaveLength(2);
-    if (problem === "version") {
-      const fresh = await preview(ctx, backup_id);
-      expect(fresh.preview_token).not.toEqual(preview_token);
-      expect(
-        (
-          await restoreTrip(ctx, {
-            trip_key,
-            backup_id,
-            confirm: true,
-            preview_token: fresh.preview_token,
-          })
-        ).isError,
-      ).toBeUndefined();
-    }
-  },
-);
+it.each([
+  "version",
+  "content",
+  "backup",
+  "missing token",
+  "missing approval",
+  "denied approval",
+  "mixed flags",
+])("rejects confirmation with %s before writing", async (problem) => {
+  const { ctx, entry, client, submit } = setup();
+  const { backup_id, path } = await createBackup(ctx);
+  const other = await createBackup(ctx);
+  entry.snapshot.itinerary.sections[0]!.heading = "Change";
+  const { preview_token } = await preview(ctx, backup_id);
+  if (problem === "version") entry.version = ++client.version;
+  if (problem === "content") entry.snapshot.itinerary.sections[0]!.heading = "Different";
+  const result = await restoreTrip(ctx, {
+    trip_key,
+    backup_id: problem === "backup" ? other.backup_id : backup_id,
+    preview_token: problem === "missing token" ? undefined : preview_token,
+    confirm: problem === "missing approval" ? undefined : problem !== "denied approval",
+    dry_run: problem === "mixed flags",
+  });
+  expect(result.isError).toBe(true);
+  if (problem.endsWith("approval")) expect(result.content[0]!.text).toContain("confirm: true");
+  expect(submit).not.toHaveBeenCalled();
+  expect(await readdir(dirname(path))).toHaveLength(2);
+  if (problem === "version") {
+    const fresh = await preview(ctx, backup_id);
+    expect(fresh.preview_token).not.toEqual(preview_token);
+    expect(
+      (
+        await restoreTrip(ctx, {
+          trip_key,
+          backup_id,
+          confirm: true,
+          preview_token: fresh.preview_token,
+        })
+      ).isError,
+    ).toBeUndefined();
+  }
+});
 
 it("supports archives created before tripVersion and omits confirmation for identical trips", async () => {
   const { ctx, entry, submit } = setup();
