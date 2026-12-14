@@ -68,8 +68,11 @@ export class TripCache {
       clearTimeout(timer);
     }
 
-    // Only live, versioned snapshots belong in the cache.
-    return this.rest.getTrip(tripKey);
+    // REST may predate a subscription or an acknowledged write that completed
+    // while the request was in flight. Prefer live data and never cache REST.
+    const fallback = await this.rest.getTrip(tripKey);
+    const entry = this.entries.get(tripKey);
+    return entry?.client.isSubscribed ? entry.snapshot : fallback;
   }
 
   async getEntry(tripKey: string): Promise<CacheEntry> {

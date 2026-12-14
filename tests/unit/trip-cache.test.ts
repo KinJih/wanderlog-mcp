@@ -5,9 +5,11 @@ import { TripCache } from "../../src/cache/trip-cache.ts";
 import type { AppContext } from "../../src/context.ts";
 import { WanderlogError } from "../../src/errors.ts";
 import type { Json0Op } from "../../src/ot/apply.ts";
+import { getTrip } from "../../src/tools/get-trip.ts";
 import { submitOp } from "../../src/tools/shared.ts";
 import type { RestClient } from "../../src/transport/rest.ts";
 import type { ShareDBClient, ShareDBPool } from "../../src/transport/sharedb.ts";
+import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
 
 class FakeShareDBClient extends EventEmitter {
   public snapshotVersion = 0;
@@ -339,6 +341,51 @@ describe("TripCache.read", () => {
     expect(client.subscribe).toHaveBeenCalledTimes(1);
     expect(getTripCalls()).toBe(1);
     expect(getTrip).toHaveBeenCalledTimes(1);
+  });
+
+  it("prefers a write acknowledged while the REST fallback is in flight", async () => {
+    const { cache, pool, getTrip: rest } = makeCache();
+    const client = pool.get("tripA");
+    const subscribe = client.subscribe.bind(client);
+    vi.spyOn(client, "subscribe").mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return subscribe();
+    });
+    const pending = Promise.withResolvers<{ title: string }>();
+    rest.mockReturnValueOnce(pending.promise);
+    const read = cache.read("tripA", 10);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(rest).toHaveBeenCalledWith("tripA");
+    await vi.advanceTimersByTimeAsync(10);
+    const entry = await cache.getEntry("tripA");
+    cache.applyLocalOp(
+      "tripA",
+      [{ p: ["title"], od: entry.snapshot.title, oi: "Updated" }],
+      entry.version + 1,
+    );
+    pending.resolve({ title: "Old" });
+    expect(await read).toBe(entry.snapshot);
+    expect(entry.snapshot.title).toBe("Updated");
+  });
+
+  it("filters the Queenstown REST fallback by day and includes the hotel index", async () => {
+    const { cache, pool, getTrip: rest } = makeCache();
+    const trip = structuredClone(queenstownTrip);
+    const sections = trip.itinerary.sections;
+    const hotel = sections.find((s) => s.type === "hotels")!.blocks.pop()!;
+    sections.find((s) => s.date === "2026-05-04")!.blocks.push(hotel);
+    rest.mockResolvedValueOnce(trip);
+    vi.spyOn(pool.get("tripA"), "subscribe").mockRejectedValueOnce(
+      new WanderlogError("timeout", "ws_timeout"),
+    );
+    const result = await getTrip({ tripCache: cache } as AppContext, {
+      trip_key: "tripA",
+      day: "day 2",
+    });
+    const text = result.content[0]!.text;
+    expect(text).toContain("May 4");
+    expect(text).not.toContain("May 3");
+    expect(text).toContain("[hotel #1] Rendezvous Heritage Hotel Queenstown");
   });
 
   it("handles and logs a late failure after returning REST data", async () => {
