@@ -1,9 +1,23 @@
+// Adapted from shaikhspeare/wanderlog-mcp PR #96 (d8bc9c7, Lucas Klaassen, MIT)
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogNotFoundError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
-import type { Expense } from "../types.js";
-import { findExpenseMatches, formatCandidateList, formatExpense } from "./expenses-shared.js";
+import type { Expense, TripPlan } from "../types.js";
+import {
+  buildSplitWith,
+  inline,
+  budgetError,
+  splitNames,
+  splitIssue,
+  findExpenseMatches,
+  formatCandidateList,
+  budgetText,
+  formatExpense,
+  resolveMember,
+  tripMembers,
+} from "./expenses-shared.js";
 import { submitOp } from "./shared.js";
 
 export const editExpenseInputSchema = {
@@ -70,11 +84,25 @@ export const editExpenseInputSchema = {
     .describe(
       "New date for the expense, YYYY-MM-DD. Updates both the expense date and the budget day it's grouped under (Wanderlog's budget list displays this date). Omit to leave unchanged.",
     ),
+  new_paid_by: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "New payer: a trip member's first name, full name, or username. Omit to leave unchanged.",
+    ),
+  new_split_with: z
+    .array(z.string().min(1))
+    .optional()
+    .describe(
+      "Trip members to split the cost evenly between (first names, full names, or usernames), replacing the current split. Pass [] to stop splitting. Omit to leave unchanged.",
+    ),
 };
 
 export const editExpenseDescription = `
 Edits an existing budget expense on a Wanderlog trip. Find the expense by a case-insensitive
-substring of its description, then change any of: description, amount, currency, category, date.
+substring of its description, then change any of: description, amount, currency, category, date,
+payer, split. Only registered contributors and editors are supported. Edit other split settings in the Wanderlog app.
 
 If none match, an error is returned. If several match, a numbered list is returned and nothing is
 changed — narrow with a more specific description or a date / amount / currency filter. Only the
@@ -92,6 +120,8 @@ type Args = {
   new_currency?: string;
   new_category?: string;
   new_date?: string;
+  new_paid_by?: string;
+  new_split_with?: string[];
 };
 
 /** od+oi replacement for an existing key; oi-only insert when the key is absent. */
@@ -105,14 +135,20 @@ function buildEditOps(
   expense: Expense,
   index: number,
   args: Args,
+  trip: TripPlan,
 ): { ops: Json0Op[]; changes: string[] } {
+  if (args.new_split_with !== undefined && splitIssue(expense.splitWith)) {
+    throw new WanderlogValidationError(
+      "Unsupported split. Edit Wanderlog's split settings in the app before replacing or clearing this split.",
+    );
+  }
   const base = ["itinerary", "budget", "expenses", index];
   const ops: Json0Op[] = [];
   const changes: string[] = [];
 
   if (args.new_description !== undefined && args.new_description !== expense.description) {
     ops.push(replaceField([...base, "description"], expense.description, args.new_description));
-    changes.push(`description → "${args.new_description}"`);
+    changes.push(`description → "${inline(args.new_description)}"`);
   }
 
   if (args.new_category !== undefined && args.new_category !== expense.category) {
@@ -131,7 +167,7 @@ function buildEditOps(
       ops.push(
         replaceField([...base, "amount", "currencyCode"], expense.amount?.currencyCode, normalized),
       );
-      changes.push(`currency → ${normalized}`);
+      changes.push(`currency → ${inline(normalized)}`);
     }
   }
 
@@ -151,6 +187,36 @@ function buildEditOps(
     }
   }
 
+  if (args.new_paid_by !== undefined) {
+    const id = resolveMember(trip, args.new_paid_by);
+    if (
+      id !== expense.paidByUserId ||
+      (expense.paidByUser &&
+        (expense.paidByUser.id !== id || expense.paidByUser.type !== "registered"))
+    ) {
+      ops.push(replaceField([...base, "paidByUserId"], expense.paidByUserId, id));
+      ops.push(
+        replaceField([...base, "paidByUser"], expense.paidByUser, { type: "registered", id }),
+      );
+      changes.push(`paid by → ${tripMembers(trip).get(id)}`);
+    }
+  }
+
+  if (args.new_split_with !== undefined) {
+    const splitWith = buildSplitWith(trip, args.new_split_with);
+    const users = expense.splitWith?.users ?? [];
+    const ids = new Set(splitWith.users.map((u) => u.id));
+    const unchanged = users.length === ids.size && users.every((u) => ids.delete(u.id));
+    if (!unchanged) {
+      ops.push(replaceField([...base, "splitWith"], expense.splitWith, splitWith));
+      changes.push(
+        splitWith.users.length
+          ? `split between → ${splitNames(trip, splitWith.users)}`
+          : "split → none",
+      );
+    }
+  }
+
   return { ops, changes };
 }
 
@@ -164,10 +230,12 @@ export async function editExpense(
       args.new_amount !== undefined ||
       args.new_currency !== undefined ||
       args.new_category !== undefined ||
-      args.new_date !== undefined;
+      args.new_date !== undefined ||
+      args.new_paid_by !== undefined ||
+      args.new_split_with !== undefined;
     if (!hasNewValue) {
       throw new WanderlogValidationError(
-        "Nothing to edit — supply at least one of new_description, new_amount, new_currency, new_category, or new_date.",
+        "Nothing to edit — supply at least one of new_description, new_amount, new_currency, new_category, new_date, new_paid_by, or new_split_with.",
       );
     }
 
@@ -188,7 +256,9 @@ export async function editExpense(
             content: [
               {
                 type: "text" as const,
-                text: `"${args.description}" matches ${matches.length} expenses:\n${formatCandidateList(matches)}\n\nRe-call with a more specific description, or add a date / amount / currency filter to pick one.`,
+                text: budgetText(
+                  `"${inline(args.description)}" matches ${matches.length} expenses:\n${formatCandidateList(matches, 10, trip)}\n\nRe-call with a more specific description, or add a date / amount / currency filter to pick one.`,
+                ),
               },
             ],
             isError: true,
@@ -196,21 +266,31 @@ export async function editExpense(
         };
       }
       const { index, expense } = matches[0]!;
-      const { ops, changes } = buildEditOps(expense, index, args);
+      const { ops, changes } = buildEditOps(expense, index, args, trip);
       if (ops.length === 0) {
         return {
           response: {
             content: [
               {
                 type: "text" as const,
-                text: `No changes — ${formatExpense(expense)} already has those values.`,
+                text: `No changes — ${formatExpense(expense, trip)} already has those values.`,
               },
             ],
           },
         };
       }
       await submit(ops);
-      return { changes, expense, tripTitle: trip.title };
+      const saved = entry.snapshot.itinerary.budget?.expenses?.find((e) => e.id === expense.id);
+      if (
+        !saved ||
+        !ops.every(({ p, oi }) => {
+          const field = String(p[4]);
+          const value = p.length === 6 ? saved.amount?.[String(p[5])] : saved[field];
+          return isDeepStrictEqual(value, oi);
+        })
+      )
+        throw new WanderlogError("Edited expense could not be verified", "stale_target");
+      return { changes, expense: saved, trip, tripTitle: trip.title };
     });
     if ("response" in result && result.response) return result.response;
 
@@ -218,15 +298,11 @@ export async function editExpense(
       content: [
         {
           type: "text",
-          text: `Updated expense ${formatExpense(result.expense)} in "${result.tripTitle}": ${result.changes.join(", ")}.`,
+          text: `Updated expense ${formatExpense(result.expense, result.trip)} in "${inline(result.tripTitle)}": ${result.changes.join(", ")}.`,
         },
       ],
     };
   } catch (err) {
-    const msg =
-      err instanceof WanderlogError
-        ? err.toUserMessage()
-        : `Unexpected error: ${(err as Error).message}`;
-    return { content: [{ type: "text", text: msg }], isError: true };
+    return budgetError(err);
   }
 }
