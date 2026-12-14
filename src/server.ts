@@ -151,6 +151,15 @@ import {
   getBlockJsonInputSchema,
 } from "./tools/flights.js";
 
+import {
+  backupTrip,
+  backupTripDescription,
+  backupTripInputSchema,
+  restoreTrip,
+  restoreTripDescription,
+  restoreTripInputSchema,
+} from "./tools/trip-backup.js";
+
 const AUTH_ERROR_RESPONSE = {
   content: [
     {
@@ -285,6 +294,27 @@ export function buildServer(ctx: AppContext): McpServer {
       inputSchema: getTripInputSchema,
     },
     requireAuth(ctx, async (args) => getTrip(ctx, args as Parameters<typeof getTrip>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_backup_trip",
+    {
+      title: "Back up a Wanderlog itinerary",
+      description: backupTripDescription,
+      inputSchema: backupTripInputSchema,
+    },
+    requireAuth(ctx, async (args) => backupTrip(ctx, args as Parameters<typeof backupTrip>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_restore_trip",
+    {
+      title: "Restore a Wanderlog itinerary",
+      description: restoreTripDescription,
+      inputSchema: restoreTripInputSchema,
+      annotations: { destructiveHint: true },
+    },
+    requireAuth(ctx, async (args) => restoreTrip(ctx, args as Parameters<typeof restoreTrip>[1])),
   );
 
   server.registerTool(

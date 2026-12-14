@@ -7,6 +7,7 @@ export type Config = {
   userAgent: string;
   defaultCurrency?: string;
   wsTimeoutMs?: number;
+  backupDir?: string;
 };
 
 const DEFAULT_USER_AGENT =
@@ -65,6 +66,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 
   return {
     cookieHeader: normalizeCookie(raw),
+    backupDir: env.WANDERLOG_BACKUP_DIR,
     baseUrl: env.WANDERLOG_BASE_URL ?? "https://wanderlog.com",
     wsBaseUrl: env.WANDERLOG_WS_BASE_URL ?? "wss://wanderlog.com",
     userAgent: env.WANDERLOG_USER_AGENT ?? DEFAULT_USER_AGENT,
