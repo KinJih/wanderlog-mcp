@@ -1,4 +1,20 @@
+// Adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT)
 // Booking nullability updates adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
+export type DistanceRoute = {
+  route?: {
+    distance?: { value: number; text: string };
+    duration?: { value: number; text: string };
+  } | null;
+};
+
+export type DistanceInfo = Partial<Record<"driving" | "transit" | "walking", DistanceRoute | null>>;
+
+export type TripResources = {
+  geos?: Geo[];
+  /** Keyed by JSON [fromPlaceId, toPlaceId, mode]. */
+  distancesBetweenPlaces?: Record<string, DistanceRoute>;
+};
+
 export type PlaceGeometry = {
   location: { lat: number; lng: number };
 };
@@ -40,6 +56,7 @@ export type PlaceBlock = {
   id: number;
   type: "place";
   place: PlaceData;
+  travelMode?: string | null;
   text?: QuillDelta;
   hotel?: HotelBooking | null;
   startTime?: string;

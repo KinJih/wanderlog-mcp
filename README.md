@@ -67,6 +67,7 @@ and a ryokan in Shinjuku."
 | `wanderlog_backup_trip`               | Save an account-specific local backup of itinerary sections and blocks                                          |
 | `wanderlog_restore_trip`              | Preview changes, then restore the same trip with explicit approval                                              |
 | `wanderlog_check_conflicts`           | Check a trip or one day for overlapping visits, invalid times, and booking date conflicts                       |
+| `wanderlog_get_travel_times`          | Get travel times and distances for a day or between two places in a trip                                        |
 | `wanderlog_get_trip`                  | View a full itinerary, or filter to a single day                                                                |
 | `wanderlog_list_sections`             | List a trip's lists, days and reservation sections with item counts                                             |
 | `wanderlog_get_trip_url`              | Get a shareable wanderlog.com link                                                                              |

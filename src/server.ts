@@ -1,3 +1,4 @@
+// Adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT)
 // Adapted from lgf2111/wanderlog-mcp commit f8f23d3 (MIT).
 // Adapted from lgf2111/wanderlog-mcp commit 796ee53 (MIT).
 // Booking editor registration adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
@@ -34,6 +35,11 @@ import {
   checkConflictsInputSchema,
 } from "./tools/check-conflicts.js";
 import { createTrip, createTripDescription, createTripInputSchema } from "./tools/create-trip.js";
+import {
+  getTravelTimes,
+  getTravelTimesDescription,
+  getTravelTimesInputSchema,
+} from "./tools/get-travel-times.js";
 import { getTrip, getTripDescription, getTripInputSchema } from "./tools/get-trip.js";
 import { getTripUrl, getTripUrlDescription, getTripUrlInputSchema } from "./tools/get-trip-url.js";
 import {
@@ -319,6 +325,19 @@ export function buildServer(ctx: AppContext): McpServer {
     },
     requireAuth(ctx, async (args) =>
       checkConflicts(ctx, args as Parameters<typeof checkConflicts>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_get_travel_times",
+    {
+      title: "Get itinerary travel times and distances",
+      description: getTravelTimesDescription,
+      inputSchema: getTravelTimesInputSchema,
+      annotations: { readOnlyHint: true, destructiveHint: false },
+    },
+    requireAuth(ctx, async (args) =>
+      getTravelTimes(ctx, args as Parameters<typeof getTravelTimes>[1]),
     ),
   );
 
