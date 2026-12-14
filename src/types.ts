@@ -56,7 +56,7 @@ export type PlaceBlock = {
   id: number;
   type: "place";
   place: PlaceData;
-  travelMode?: string;
+  travelMode?: string | null;
   text?: QuillDelta;
   hotel?: HotelBooking | null;
   startTime?: string;

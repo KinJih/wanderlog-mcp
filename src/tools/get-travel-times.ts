@@ -15,6 +15,8 @@ import {
 } from "../types.js";
 import { isValidDate } from "./shared.js";
 
+const MAX_SKIPPED = 10;
+const MAX_OUTPUT = 8000;
 const MAX_LEGS = 15;
 const LOOKUP_SPACING_MS = 400;
 const modeSchema = z.enum(["driving", "walking", "transit"]);
@@ -41,19 +43,26 @@ export const getTravelTimesDescription =
   "Read-only travel times and distances for up to 15 consecutive legs of a day, or one from/to pair. Uses Wanderlog routes without live traffic and labels straight-line estimates separately.";
 
 type Stop = {
-  id: string;
+  id: string | undefined;
   label: string;
-  location: PlaceGeometry["location"];
+  location: PlaceGeometry["location"] | undefined;
   mode: keyof DistanceInfo;
 };
+
+function inline(value: string) {
+  const text = value.replace(/\s+/gu, " ").trim();
+  return text.length > 60 ? text.slice(0, 59) + "…" : text;
+}
 
 function resolveBlock(trip: TripPlan, ref: string): Block {
   const result = resolvePlaceRef(trip, ref);
   if (result.kind === "ambiguous") {
-    throw new WanderlogValidationError(`Multiple places match "${ref}". Specify a day or ordinal.`);
+    throw new WanderlogValidationError(
+      `Multiple places match "${inline(ref)}". Specify a day or ordinal.`,
+    );
   }
   if (result.kind === "none")
-    throw new WanderlogValidationError(`No place matching "${ref}" in this trip.`);
+    throw new WanderlogValidationError(`No place matching "${inline(ref)}" in this trip.`);
   return result.match.block;
 }
 
@@ -77,48 +86,50 @@ function dayBlocks(trip: TripPlan, day: string, includeHotel: boolean) {
     if (start) blocks.unshift(start);
     if (end) blocks.push(end);
   }
-  return { title: `Travel times for ${date}`, blocks };
+  return { title: `Travel times for ${inline(date)}`, blocks };
 }
 
 function usableStops(blocks: Block[], lines: string[]) {
   const stops: Stop[] = [];
+  let skipped = 0;
+  function skip(message: string) {
+    if (++skipped <= MAX_SKIPPED) lines.push(message);
+  }
   for (const block of blocks) {
     if (!block) {
-      lines.push("Skipped empty block (not a place).");
+      skip("Skipped empty block (not a place).");
       continue;
     }
     if (!isPlaceBlock(block)) {
-      lines.push(`Skipped ${block.type} block #${block.id} (not a place).`);
+      skip(`Skipped ${inline(block.type)} block #${inline(String(block.id))} (not a place).`);
       continue;
     }
-    const { name, place_id: id, geometry } = block.place;
-    const label = (name || `Place #${block.id}`) + (block.hotel ? " (hotel)" : "");
+    const { name, place_id, geometry } = block.place;
+    const id = typeof place_id === "string" && place_id.trim() ? place_id : undefined;
+    const label = inline(name || `Place #${block.id}`) + (block.hotel ? " (hotel)" : "");
     const location = geometry?.location;
-    if (typeof id !== "string" || !id.trim()) {
-      lines.push(`Skipped ${label} (missing place_id).`);
-    } else if (
-      !location ||
-      !Number.isFinite(location.lat) ||
-      Math.abs(location.lat) > 90 ||
-      !Number.isFinite(location.lng) ||
-      Math.abs(location.lng) > 180
-    ) {
-      lines.push(`Skipped ${label} (missing or invalid coordinates).`);
-    } else if (stops.at(-1)?.id !== id) {
-      stops.push({
-        id,
-        label,
-        location,
-        mode: savedMode.parse(block.travelMode),
-      });
+    const validLocation =
+      location &&
+      Number.isFinite(location.lat) &&
+      Math.abs(location.lat) <= 90 &&
+      Number.isFinite(location.lng) &&
+      Math.abs(location.lng) <= 180
+        ? location
+        : undefined;
+    if (!id && !validLocation) {
+      skip(`Skipped ${label} (missing place_id and missing or invalid coordinates).`);
+    } else if (!id || stops.at(-1)?.id !== id) {
+      stops.push({ id, label, location: validLocation, mode: savedMode.parse(block.travelMode) });
     }
   }
+  if (skipped > MAX_SKIPPED) lines.push(`(${skipped - MAX_SKIPPED} more skipped)`);
   return stops;
 }
 
 function estimate(from: Stop, to: Stop) {
   const a = from.location,
     b = to.location;
+  if (!a || !b) return "no coordinates for an estimate.";
   const rad = Math.PI / 180;
   const hav =
     Math.sin(((b.lat - a.lat) * rad) / 2) ** 2 +
@@ -131,16 +142,25 @@ function usableRoute(info: DistanceRoute | null | undefined) {
   const route = info?.route;
   const duration = route?.duration;
   if (!duration || !Number.isFinite(duration.value) || duration.value < 0) return;
-  return { duration, distance: route?.distance };
+  const distance = route?.distance;
+  return {
+    duration,
+    distance:
+      distance && Number.isFinite(distance.value) && distance.value >= 0 ? distance : undefined,
+  };
 }
 
 function failureReason(err: unknown) {
   if (err instanceof WanderlogAuthError) throw err;
   // REST error messages can contain the entire encoded request.
-  return err instanceof WanderlogError ? err.code.replaceAll("_", " ") : "directions unavailable";
+  return err instanceof WanderlogError
+    ? inline(err.code.replaceAll("_", " "))
+    : "directions unavailable";
 }
 
 function textResult(text: string) {
+  const note = "\n[Output truncated]";
+  if (text.length > MAX_OUTPUT) text = text.slice(0, MAX_OUTPUT - note.length) + note;
   return { content: [{ type: "text" as const, text }] };
 }
 
@@ -190,6 +210,11 @@ export async function getTravelTimes(
       const a = stops[i - 1]!,
         b = stops[i]!;
       const mode = args.mode ?? b.mode;
+      const leg = `${i}. ${a.label} → ${b.label} (${inline(mode)})`;
+      if (!a.id || !b.id) {
+        lines.push(`${leg}: no route data (missing place_id)`, estimate(a, b));
+        continue;
+      }
       let route = usableRoute(cached?.[JSON.stringify([a.id, b.id, mode])]);
       let failure = "";
       if (!route) {
@@ -200,14 +225,14 @@ export async function getTravelTimes(
           failure = ` (lookup failed) - ${failureReason(err)}`;
         }
       }
-      const leg = `${i}. ${a.label} → ${b.label} (${mode})`;
       if (!route) {
         lines.push(`${leg}: no route data${failure}`, estimate(a, b));
         continue;
       }
-      const duration = route.duration.text || `~${Math.ceil(route.duration.value / 60)} min`;
+      const duration =
+        inline(route.duration.text || "") || `~${Math.ceil(route.duration.value / 60)} min`;
       const distance =
-        route.distance?.text ||
+        inline(route.distance?.text || "") ||
         (route.distance ? `${route.distance.value / 1000} km` : "distance unavailable");
       lines.push(`${leg}: ${duration} (${distance})`);
       seconds += route.duration.value;
@@ -223,7 +248,9 @@ export async function getTravelTimes(
   } catch (err) {
     return {
       ...textResult(
-        err instanceof WanderlogError ? err.toUserMessage() : "Unable to load travel times.",
+        err instanceof WanderlogError
+          ? inline(err.toUserMessage())
+          : "Unable to load travel times.",
       ),
       isError: true,
     };

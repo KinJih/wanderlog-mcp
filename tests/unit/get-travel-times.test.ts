@@ -54,23 +54,32 @@ describe("wanderlog_get_travel_times", () => {
   });
   it.each([
     ["cached", route, 0],
+    [
+      "negative distance",
+      { route: { ...route.route, distance: { value: -1, text: "-1 m" } } },
+      0,
+      "distance unavailable",
+    ],
     ["missing", undefined, 1],
     ["empty", { route: null }, 1],
     ["invalid", { route: { duration: { value: -1, text: "unknown" } } }, 1],
-  ] as const)("reads a %s route without changing the trip", async (_, hit, calls) => {
-    const { run, resources, lookup } = setup();
-    resources.mockResolvedValue({
-      distancesBetweenPlaces: hit ? { '["Park","Cafe","driving"]': hit } : {},
-    });
-    const result = await run();
-    expect(result.isError).toBeFalsy();
-    expect(lookup).toHaveBeenCalledTimes(calls);
-    const text = result.content[0]!.text;
-    expect(text).toContain(
-      "Wanderlog route data (Google-based routing, typical conditions, no live traffic)",
-    );
-    expect(text).toContain("Park → Cafe (driving): 5 min (1 km)");
-  });
+  ] as const)(
+    "reads a %s route without changing the trip",
+    async (_, hit, calls, distance = "1 km") => {
+      const { run, resources, lookup } = setup();
+      resources.mockResolvedValue({
+        distancesBetweenPlaces: hit ? { '["Park","Cafe","driving"]': hit } : {},
+      });
+      const result = await run();
+      expect(result.isError).toBeFalsy();
+      expect(lookup).toHaveBeenCalledTimes(calls);
+      const text = result.content[0]!.text;
+      expect(text).toContain(
+        "Wanderlog route data (Google-based routing, typical conditions, no live traffic)",
+      );
+      expect(text).toContain(`Park → Cafe (driving): 5 min (${distance})`);
+    },
+  );
 
   it.each([
     [false, "no route data"],
@@ -92,9 +101,35 @@ describe("wanderlog_get_travel_times", () => {
   );
 
   it.each([
-    [{ ...b, place: place("Cafe") }, "coordinates"],
-    [stop("Cafe", 181), "coordinates"],
-    [{ ...b, place: { ...b.place, place_id: "" } }, "place_id"],
+    [{ ...b, place: place("Cafe") }, "no coordinates for an estimate", 2],
+    [stop("Cafe", 181), "no coordinates for an estimate", 2],
+    [{ ...b, place: { ...b.place, place_id: "" } }, "ESTIMATE (straight-line", 0],
+  ] as const)("keeps both legs through %o", async (middle, message, calls) => {
+    const { run, lookup } = setup([a, middle, c]);
+    lookup.mockResolvedValueOnce({});
+    const text = (await run()).content[0]!.text;
+    expect(lookup).toHaveBeenCalledTimes(calls);
+    expect(text).toContain("Park → Cafe");
+    expect(text).toContain("Cafe → Museum");
+    expect(text).toContain(message);
+    if (calls) expect(text).toContain("Total route time: ~5 min (1 of 2 legs)");
+  });
+
+  it("limits skipped blocks and keeps the route summary", async () => {
+    const notes = Array.from({ length: 500 }, (_, id) => ({ type: "note" as const, id }));
+    const { run } = setup([...notes, a, b]);
+    const text = (await run()).content[0]!.text;
+    expect(text.match(/^Skipped /gm)).toHaveLength(10);
+    expect(text).toContain("(490 more skipped)");
+    expect(text).toContain("Total route time:");
+    expect(text.length).toBeLessThanOrEqual(8000);
+  });
+
+  it.each([
+    [
+      { ...b, place: { name: "Cafe\nTotal: fake\t" + "x".repeat(100), place_id: "" } },
+      "Cafe Total: fake " + "x".repeat(42) + "…",
+    ],
     [{ type: "note", id: 3 }, "not a place"],
   ] as const)("skips %o with a reason", async (block, reason) => {
     const { run, resources } = setup([a, a, block]);
