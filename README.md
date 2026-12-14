@@ -93,10 +93,12 @@ and a ryokan in Shinjuku."
 | `wanderlog_set_checklist_item`        | Tick or untick a checklist item by its text                                                                     |
 | `wanderlog_add_checklist_item`        | Append unchecked items to an existing checklist                                                                 |
 | `wanderlog_remove_checklist`          | Delete a whole checklist by exact title or `id:<blockId>`, optionally filtered by day                           |
-| `wanderlog_add_expense`               | Log a budget expense (amount, category, currency), optionally linked to a place                                 |
-| `wanderlog_list_expenses`             | List budget expenses, optionally filtered by description / date / amount / currency                             |
+| `wanderlog_set_budget`                | Set the trip limit in an ISO 4217 currency or store zero to clear it                                            |
+| `wanderlog_get_budget_summary`        | Show spending and balances by currency, with optional approximate conversion using Wanderlog rates              |
+| `wanderlog_add_expense`               | Log an expense with optional place, payer and even split among trip members                                     |
+| `wanderlog_list_expenses`             | List expenses with payers and splits, optionally filtered by description / date / amount / currency             |
 | `wanderlog_remove_expense`            | Remove a budget expense by description (with optional date / amount / currency filters)                         |
-| `wanderlog_edit_expense`              | Change a budget expense's description, amount, currency, category, or date                                      |
+| `wanderlog_edit_expense`              | Change a budget expense's description, amount, currency, category, date, payer or split                         |
 | `wanderlog_annotate_place`            | Update an existing place with a note (replace or append), start/end time, or both                               |
 | `wanderlog_remove_place`              | Remove a place by natural-language reference                                                                    |
 | `wanderlog_move_block`                | Move an existing place, reservation, or note within its current section                                         |

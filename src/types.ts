@@ -9,7 +9,9 @@ export type DistanceRoute = {
 
 export type DistanceInfo = Partial<Record<"driving" | "transit" | "walking", DistanceRoute | null>>;
 
+// Adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT)
 export type TripResources = {
+  currencyRatesUSD?: Record<string, number>;
   geos?: Geo[];
   /** Keyed by JSON [fromPlaceId, toPlaceId, mode]. */
   distancesBetweenPlaces?: Record<string, DistanceRoute>;
@@ -211,11 +213,11 @@ export type ExpenseAmount = {
   [k: string]: unknown;
 };
 
+// Adapted from shaikhspeare/wanderlog-mcp PR #96 (d8bc9c7, Lucas Klaassen, MIT)
 /**
  * A budget expense at `trip.itinerary.budget.expenses[]`. Only the fields we
  * read or edit are typed; the index signature preserves the many other fields
- * Wanderlog attaches (paidByUser, splitWith, blockId, …) so edits don't drop
- * them.
+ * Wanderlog attaches (blockId, …) so edits don't drop them.
  */
 export type Expense = {
   id: number;
@@ -226,11 +228,40 @@ export type Expense = {
   date?: string;
   /** Trip day the expense is grouped under — this is what the budget UI shows. */
   associatedDate?: string;
+  paidByUserId?: number;
+  paidByUser?: UserRef;
+  splitWith?: ExpenseSplit;
+  [k: string]: unknown;
+};
+
+/** A user on a budget entry, e.g. `{ type: "registered", id: 123 }`. */
+export type UserRef = {
+  type: string;
+  id: number;
+  [k: string]: unknown;
+};
+
+/** Who an expense is split between. `individuals` with no users means not split. */
+export type ExpenseSplit = {
+  type: string;
+  users?: UserRef[];
+  [k: string]: unknown;
+};
+
+/** A settle-up payment from one trip member to another. */
+export type BudgetPayment = {
+  amount?: ExpenseAmount;
+  fromUser?: UserRef;
+  toUser?: UserRef;
+  /** ISO datetime. */
+  paidAt?: string;
   [k: string]: unknown;
 };
 
 export type Budget = {
+  amount?: ExpenseAmount;
   expenses?: Expense[];
+  payments?: BudgetPayment[];
   [k: string]: unknown;
 };
 

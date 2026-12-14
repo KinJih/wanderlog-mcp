@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `wanderlog_set_budget` sets a trip limit or clears it by storing zero. `wanderlog_get_budget_summary` compares spending in the limit currency only and reports spending and balances separately by currency. Optional conversion uses Wanderlog rates when coverage is complete. Adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
+- Expenses support `paid_by` and `split_with` on add and `new_paid_by` and `new_split_with` on edit. Shared trip lists show payers and splits, plus recorded payments when unfiltered. Adapted from shaikhspeare/wanderlog-mcp PR #96 (d8bc9c7, Lucas Klaassen, MIT).
+
 - `wanderlog_get_travel_times` reports travel times and distances for a day or a pair of places without changing the trip. Adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
 - `wanderlog_check_conflicts` checks a trip or one day for scheduling overlaps, invalid times, and booking date conflicts without changing the itinerary. Adapted from shaikhspeare/wanderlog-mcp PR #94 (Drakodelic, MIT).
 - `wanderlog_get_trip` shows place opening hours when available in the detailed view. Adapted from lgf2111/wanderlog-mcp commit 4114265 (MIT).

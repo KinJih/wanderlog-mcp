@@ -15,6 +15,12 @@ import {
   addChecklistItemDescription,
   addChecklistItemInputSchema,
 } from "./tools/add-checklist-item.js";
+import { setBudget, setBudgetDescription, setBudgetInputSchema } from "./tools/set-budget.js";
+import {
+  budgetSummary,
+  budgetSummaryDescription,
+  budgetSummaryInputSchema,
+} from "./tools/budget-summary.js";
 import { addExpense, addExpenseDescription, addExpenseInputSchema } from "./tools/add-expense.js";
 import {
   annotatePlace,
@@ -509,6 +515,29 @@ export function buildServer(ctx: AppContext): McpServer {
     },
     requireAuth(ctx, async (args) =>
       annotatePlace(ctx, args as Parameters<typeof annotatePlace>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_set_budget",
+    {
+      title: "Set the trip budget limit",
+      description: setBudgetDescription,
+      inputSchema: setBudgetInputSchema,
+    },
+    requireAuth(ctx, async (args) => setBudget(ctx, args as Parameters<typeof setBudget>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_get_budget_summary",
+    {
+      title: "Summarize trip spending by currency",
+      description: budgetSummaryDescription,
+      inputSchema: budgetSummaryInputSchema,
+      annotations: { readOnlyHint: true, destructiveHint: false },
+    },
+    requireAuth(ctx, async (args) =>
+      budgetSummary(ctx, args as Parameters<typeof budgetSummary>[1]),
     ),
   );
 
