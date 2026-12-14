@@ -1,3 +1,4 @@
+// Adapted from lgf2111/wanderlog-mcp commit 4114265 (MIT).
 // Partial hotel-date formatting adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
 import { formatTime } from "./time.js";
 import { tripForwardingEmail } from "../forwarding-email.js";
@@ -251,6 +252,8 @@ function formatPlaceBlock(block: PlaceBlock, format: ResponseFormat): string | n
   if (p.types?.length) parts.push(`[${p.types.slice(0, 3).join(", ")}]`);
   if (p.formatted_address) parts.push(p.formatted_address);
   if (p.international_phone_number) parts.push(p.international_phone_number);
+  const hours = p.opening_hours?.weekday_text;
+  if (hours?.length) parts.push(`🕒 ${hours.join("; ")}`);
   if (hotelDates.length) parts.push(hotelDates.join(" → "));
   if (block.hotel?.confirmationNumber) parts.push(`conf. ${block.hotel.confirmationNumber}`);
   if (hasNote) {

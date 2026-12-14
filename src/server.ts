@@ -1,3 +1,5 @@
+// Adapted from lgf2111/wanderlog-mcp commit f8f23d3 (MIT).
+// Adapted from lgf2111/wanderlog-mcp commit 796ee53 (MIT).
 // Booking editor registration adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AppContext } from "./context.js";
@@ -56,6 +58,7 @@ import {
   updateTripDatesDescription,
   updateTripDatesInputSchema,
 } from "./tools/update-trip-dates.js";
+import { renameTrip, renameTripDescription, renameTripInputSchema } from "./tools/rename-trip.js";
 import { renameDay, renameDayDescription, renameDayInputSchema } from "./tools/rename-day.js";
 import { editNote, editNoteDescription, editNoteInputSchema } from "./tools/edit-note.js";
 import {
@@ -63,6 +66,11 @@ import {
   setChecklistItemDescription,
   setChecklistItemInputSchema,
 } from "./tools/set-checklist-item.js";
+import {
+  removeChecklist,
+  removeChecklistDescription,
+  removeChecklistInputSchema,
+} from "./tools/remove-checklist.js";
 import { removeNote, removeNoteDescription, removeNoteInputSchema } from "./tools/remove-note.js";
 import {
   listExpenses,
@@ -564,6 +572,18 @@ export function buildServer(ctx: AppContext): McpServer {
   );
 
   server.registerTool(
+    "wanderlog_remove_checklist",
+    {
+      title: "Remove an entire checklist from a Wanderlog trip",
+      description: removeChecklistDescription,
+      inputSchema: removeChecklistInputSchema,
+    },
+    requireAuth(ctx, async (args) =>
+      removeChecklist(ctx, args as Parameters<typeof removeChecklist>[1]),
+    ),
+  );
+
+  server.registerTool(
     "wanderlog_remove_note",
     {
       title: "Remove a note from a Wanderlog trip",
@@ -583,6 +603,16 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) =>
       updateTripDates(ctx, args as Parameters<typeof updateTripDates>[1]),
     ),
+  );
+
+  server.registerTool(
+    "wanderlog_rename_trip",
+    {
+      title: "Rename a Wanderlog trip",
+      description: renameTripDescription,
+      inputSchema: renameTripInputSchema,
+    },
+    requireAuth(ctx, async (args) => renameTrip(ctx, args as Parameters<typeof renameTrip>[1])),
   );
 
   server.registerTool(

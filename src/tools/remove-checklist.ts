@@ -1,0 +1,99 @@
+// Adapted from lgf2111/wanderlog-mcp commit 796ee53 (MIT).
+import { z } from "zod";
+import type { AppContext } from "../context.js";
+import { WanderlogError, WanderlogValidationError } from "../errors.js";
+import { resolveDay } from "../resolvers/day.js";
+import { isChecklistBlock, type ChecklistBlock, type Section, type TripPlan } from "../types.js";
+import { sectionLabel } from "./block-ref.js";
+import { removeNoteInputSchema } from "./remove-note.js";
+import { submitOp } from "./shared.js";
+
+export const removeChecklistInputSchema = {
+  trip_key: removeNoteInputSchema.trip_key,
+  checklist: z
+    .string()
+    .min(1)
+    .describe("Exact checklist title (case-insensitive) or id:<blockId>."),
+  day: removeNoteInputSchema.day,
+};
+
+export const removeChecklistDescription =
+  "Deletes an entire checklist and all its items. Only a unique title or block ID matches. Use id:<blockId> for untitled checklists or duplicate titles.";
+
+type Args = z.infer<z.ZodObject<typeof removeChecklistInputSchema>>;
+type Candidate = {
+  section: Section;
+  sectionIndex: number;
+  block: ChecklistBlock;
+  blockIndex: number;
+};
+
+function describeChecklist({ block, section }: Candidate): string {
+  const title = block.title?.trim();
+  return `${title ? `"${title}"` : "(untitled)"} (id:${block.id}) — ${sectionLabel(section)}`;
+}
+
+function selectChecklist(trip: TripPlan, args: Args): Candidate {
+  const day = args.day === undefined ? undefined : resolveDay(trip, args.day);
+  const candidates: Candidate[] = [];
+  trip.itinerary.sections.forEach((section, sectionIndex) => {
+    if (day && section !== day) return;
+    section.blocks.forEach((block, blockIndex) => {
+      if (isChecklistBlock(block)) candidates.push({ section, sectionIndex, block, blockIndex });
+    });
+  });
+
+  const ref = args.checklist.trim();
+  const query = ref.toLowerCase();
+  const idRef = /^id:(-?\d+)$/.exec(query);
+  const id = Number(idRef?.[1]);
+  const matches = candidates.filter(({ block }) =>
+    idRef
+      ? Number.isSafeInteger(id) && block.id === id
+      : query !== "" && block.title?.trim().toLowerCase() === query,
+  );
+  if (!matches.length) {
+    const list = candidates.map(describeChecklist).join("\n") || "(none)";
+    throw new WanderlogError(
+      `Checklist "${ref}" not found. Available checklists:\n${list}`,
+      "not_found",
+    );
+  }
+  if (matches.length > 1) {
+    throw new WanderlogValidationError(
+      `Checklist "${ref}" is ambiguous:\n${matches.map(describeChecklist).join("\n")}`,
+      "Retry with a unique id:<blockId> or narrow the search by day.",
+    );
+  }
+  return matches[0]!;
+}
+
+export async function removeChecklist(
+  ctx: AppContext,
+  args: Args,
+): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
+  try {
+    const text = await submitOp(ctx, args.trip_key, async (entry, submit) => {
+      const match = selectChecklist(entry.snapshot, args);
+      const { sectionIndex, blockIndex, block } = match;
+      await submit([
+        { p: ["itinerary", "sections", sectionIndex, "blocks", blockIndex], ld: block },
+      ]);
+      if (
+        entry.snapshot.itinerary.sections.some((section) =>
+          section.blocks.some((candidate) => candidate.id === block.id),
+        )
+      ) {
+        throw new WanderlogError("Removed checklist is still present", "stale_target");
+      }
+      return `Removed checklist ${describeChecklist(match)} from "${entry.snapshot.title}".`;
+    });
+    return { content: [{ type: "text", text }] };
+  } catch (err) {
+    const msg =
+      err instanceof WanderlogError
+        ? err.toUserMessage()
+        : `Unexpected error: ${(err as Error).message}`;
+    return { content: [{ type: "text", text: msg }], isError: true };
+  }
+}

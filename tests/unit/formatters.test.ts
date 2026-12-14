@@ -1,3 +1,4 @@
+// Adapted from lgf2111/wanderlog-mcp commit 4114265 (MIT).
 import { describe, expect, it } from "vitest";
 import { formatBlockLine, formatTrip, formatTripList } from "../../src/formatters/trip-summary.ts";
 import type { Block, TripPlanSummary } from "../../src/types.ts";
@@ -74,6 +75,7 @@ describe("formatTrip", () => {
     expect(out).toContain("+64 3 450 1500");
     expect(out).toContain("Fernhill");
     expect(out).toContain("1566 reviews");
+    expect(out).toContain("🕒 Monday: Open 24 hours; Tuesday: Closed");
   });
 
   it("detailed format includes numeric id and forwarding email", () => {

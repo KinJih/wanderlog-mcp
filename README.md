@@ -90,6 +90,7 @@ and a ryokan in Shinjuku."
 | `wanderlog_add_checklist`             | Add a pre-trip or per-day checklist                                                                             |
 | `wanderlog_set_checklist_item`        | Tick or untick a checklist item by its text                                                                     |
 | `wanderlog_add_checklist_item`        | Append unchecked items to an existing checklist                                                                 |
+| `wanderlog_remove_checklist`          | Delete a whole checklist by exact title or `id:<blockId>`, optionally filtered by day                           |
 | `wanderlog_add_expense`               | Log a budget expense (amount, category, currency), optionally linked to a place                                 |
 | `wanderlog_list_expenses`             | List budget expenses, optionally filtered by description / date / amount / currency                             |
 | `wanderlog_remove_expense`            | Remove a budget expense by description (with optional date / amount / currency filters)                         |
@@ -102,6 +103,7 @@ and a ryokan in Shinjuku."
 | `wanderlog_reorder_sections`          | Reorder custom lists using 1-based positions                                                                    |
 | `wanderlog_update_trip_dates`         | Change a trip's date range                                                                                      |
 | `wanderlog_rename_day`                | Rename a day's heading (e.g. `"Barcelona"` → `"Arrival — Feria de Abril"`)                                      |
+| `wanderlog_rename_trip`               | Rename a trip (1 to 200 characters)                                                                             |
 | `wanderlog_add_section`               | Create a uniquely named custom list (or reuse it with `exist_ok`), optionally after another one                 |
 | `wanderlog_update_section`            | Rename a custom list while preventing duplicate headings                                                        |
 | `wanderlog_delete_section`            | Permanently delete a custom list and all blocks inside it                                                       |
