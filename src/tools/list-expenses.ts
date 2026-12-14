@@ -40,7 +40,7 @@ Lists budget expenses on a Wanderlog trip, newest entries last.
 
 Each line shows the amount, currency, description, category, and date; on a trip shared with
 others it also shows who paid and who it's split between. An unfiltered list ends with the
-settle-up payments between trip members. Use the optional description / date / amount / currency
+settle-up payments between trip members. Only registered contributors and editors are supported. Use the optional description / date / amount / currency
 filters to narrow the list — handy for finding the exact expense to pass to
 wanderlog_remove_expense or wanderlog_edit_expense when several are similar.
 
@@ -77,7 +77,7 @@ export async function listExpenses(
       const text = filtered
         ? `No expenses match those filters in "${inline(trip.title)}".`
         : `No expenses logged in "${inline(trip.title)}" yet. Add one with wanderlog_add_expense.${paymentsText}`;
-      return { content: [{ type: "text", text }] };
+      return { content: [{ type: "text", text: budgetText(text) }] };
     }
 
     const lines = formatCandidateList(matches, 15, trip);

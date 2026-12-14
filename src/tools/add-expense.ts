@@ -2,7 +2,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError } from "../errors.js";
+import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
 import { type Expense, isPlaceBlock } from "../types.js";
@@ -81,6 +81,7 @@ on that place in the budget tracker; omit "place" to log a standalone (unlinked)
 Use this to give the trip a cost dimension — estimated meal costs, entrance fees, transport
 passes, etc. If you link a place, it must already exist in the trip.
 
+Only registered contributors and editors are supported for payer and split selection.
 Returns confirmation with the expense amount and description.
 `.trim();
 
@@ -102,10 +103,12 @@ export async function addExpense(
 ): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
   try {
     const expenseDate = args.date ?? new Date().toISOString().slice(0, 10);
-    const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
+    return await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
       const userId =
         args.paid_by !== undefined ? resolveMember(trip, args.paid_by) : requireUserId(ctx);
+      if (!Number.isSafeInteger(userId))
+        throw new WanderlogValidationError("Unsupported payer identity.");
       const splitWith = buildSplitWith(trip, args.split_with ?? []);
       let blockId: number | null = null;
       let associatedDate: string | null = null;
@@ -122,14 +125,12 @@ export async function addExpense(
           if (resolved.candidates.length > 10)
             lines.push(`(${resolved.candidates.length - 10} more…)`);
           return {
-            response: {
-              content: [
-                {
-                  type: "text" as const,
-                  text: `Multiple places match "${inline(args.place)}":\n${lines.join("\n")}\n\nRetry with a more specific reference.`,
-                },
-              ],
-            },
+            content: [
+              {
+                type: "text" as const,
+                text: `Multiple places match "${inline(args.place)}":\n${lines.join("\n")}\n\nRetry with a more specific reference.`,
+              },
+            ],
           };
         }
         if (resolved.kind === "none") {
@@ -168,6 +169,15 @@ export async function addExpense(
         op = { p: ["itinerary", "budget"], oi: { ...emptyBudget(), expenses: [expense] } };
       else if (!budget.expenses) op = { p: ["itinerary", "budget", "expenses"], oi: [expense] };
       else op = { p: ["itinerary", "budget", "expenses", budget.expenses.length], li: expense };
+      let who = " (payer unavailable)";
+      try {
+        who = isSharedTrip(trip) ? ` (${formatPayerSplit(expense, trip)})` : "";
+      } catch {
+        // An unreadable roster must not prevent confirmation.
+      }
+      const currencyLabel = inline(args.currency.toUpperCase());
+      const linkLabel = args.place ? ` (linked to ${inline(args.place)})` : "";
+      const text = `Added expense: ${currencyLabel} ${args.amount} for "${inline(args.description)}"${linkLabel} in "${inline(trip.title)}"${who}.`;
       await submit([op]);
       const saved = entry.snapshot.itinerary.budget?.expenses?.find((e) => e.id === expense.id);
       if (
@@ -175,15 +185,8 @@ export async function addExpense(
         !Object.entries(expense).every(([key, value]) => isDeepStrictEqual(saved[key], value))
       )
         throw new WanderlogError("Added expense could not be verified", "stale_target");
-      const who = isSharedTrip(trip) ? ` (${formatPayerSplit(expense, trip)})` : "";
-      return { tripTitle: trip.title, who };
+      return { content: [{ type: "text" as const, text }] };
     });
-    if ("response" in result && result.response) return result.response;
-
-    const currencyLabel = inline(args.currency.toUpperCase());
-    const linkLabel = args.place ? ` (linked to ${inline(args.place)})` : "";
-    const text = `Added expense: ${currencyLabel} ${args.amount} for "${inline(args.description)}"${linkLabel} in "${inline(result.tripTitle)}"${result.who}.`;
-    return { content: [{ type: "text", text }] };
   } catch (err) {
     return budgetError(err);
   }

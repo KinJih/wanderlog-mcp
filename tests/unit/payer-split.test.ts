@@ -34,7 +34,7 @@ it.each([
   const { ctx, submit, restCall } = setup();
   const result = await addExpense(ctx, { ...add, ...input });
   expect(result.isError).toBe(true);
-  expect(result.content[0]!.text).toMatch(/Alice Lee.*alice1.*Bob Jones.*bob2.*bob3/);
+  expect(result.content[0]!.text).toMatch(/Bob Jones.*bob2.*bob3/);
   expect(submit).not.toHaveBeenCalled();
   expect(restCall).not.toHaveBeenCalled();
 });
@@ -146,4 +146,48 @@ it("defaults to the logged-in user even when absent from the trip members", asyn
     paidByUserId: 9,
     paidByUser: registered(9),
   });
+});
+
+it.each([
+  [{ type: "percentage" }, []],
+  [{ type: "amount" }, ["Alice"]],
+  [{ type: "individuals", users: [{ type: "guest", id: 1 }] }, []],
+  [{ type: "individuals", users: [registered(1.5)] }, ["Alice"]],
+  [{ type: "individuals" }, []],
+] as const)("protects existing split %j", async (splitWith, refs) => {
+  const { ctx, entry, submit } = setup();
+  Object.assign(entry.snapshot.itinerary.budget!.expenses![1]!, { splitWith });
+  const result = await editExpense(ctx, { ...edit, new_amount: 42, new_split_with: [...refs] });
+  expect(result.isError).toBe(true);
+  expect(result.content[0]!.text).toMatch(/Wanderlog.*split settings.*app/);
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it("skips malformed members and confirms the verified write", async () => {
+  const { ctx, entry, submit } = setup();
+  Object.assign(entry.snapshot, {
+    contributors: [null, { id: 4, name: "Bob Jones" }, { username: "bob2" }],
+    editors: [alice, { ...bob, name: "Bob   Jones" }],
+  });
+  const result = await addExpense(ctx, { ...add, paid_by: " BOB \t jones " });
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(result.isError).toBeFalsy();
+  expect(result.content[0]!.text).toContain("paid by Bob Jones");
+});
+
+it("prioritizes exact matches and bounds sanitized payment-only output", async () => {
+  const { ctx, entry } = setup();
+  const trip = entry.snapshot;
+  trip.editors!.push({ id: 4, name: "Bob", username: "exact" });
+  const result = await addExpense(ctx, { ...add, paid_by: "bob" });
+  expect(result.content[0]!.text).toMatch(/Members: Bob \/ exact, Bob Jones/);
+  trip.title = "A\u0001\u0080\u202e\u2066B";
+  trip.itinerary.budget = {
+    expenses: [],
+    payments: Array(10).fill({ amount: { amount: "x".repeat(900), currencyCode: "USD" } }),
+  };
+  const text = (await listExpenses(ctx, { trip_key })).content[0]!.text;
+  expect(text).toContain('No expenses logged in "AB"');
+  expect(text).toContain("USD invalid amount");
+  expect(text.length).toBeLessThanOrEqual(8000);
 });

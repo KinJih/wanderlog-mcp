@@ -10,6 +10,7 @@ import {
   inline,
   budgetError,
   splitNames,
+  splitIssue,
   findExpenseMatches,
   formatCandidateList,
   budgetText,
@@ -101,7 +102,7 @@ export const editExpenseInputSchema = {
 export const editExpenseDescription = `
 Edits an existing budget expense on a Wanderlog trip. Find the expense by a case-insensitive
 substring of its description, then change any of: description, amount, currency, category, date,
-payer, split.
+payer, split. Only registered contributors and editors are supported. Edit other split settings in the Wanderlog app.
 
 If none match, an error is returned. If several match, a numbered list is returned and nothing is
 changed — narrow with a more specific description or a date / amount / currency filter. Only the
@@ -136,6 +137,11 @@ function buildEditOps(
   args: Args,
   trip: TripPlan,
 ): { ops: Json0Op[]; changes: string[] } {
+  if (args.new_split_with !== undefined && splitIssue(expense.splitWith)) {
+    throw new WanderlogValidationError(
+      "Unsupported split. Edit Wanderlog's split settings in the app before replacing or clearing this split.",
+    );
+  }
   const base = ["itinerary", "budget", "expenses", index];
   const ops: Json0Op[] = [];
   const changes: string[] = [];
@@ -200,10 +206,7 @@ function buildEditOps(
     const splitWith = buildSplitWith(trip, args.new_split_with);
     const users = expense.splitWith?.users ?? [];
     const ids = new Set(splitWith.users.map((u) => u.id));
-    const unchanged =
-      (!expense.splitWith || expense.splitWith.type === "individuals") &&
-      users.length === ids.size &&
-      users.every((u) => u.type === "registered" && ids.delete(u.id));
+    const unchanged = users.length === ids.size && users.every((u) => ids.delete(u.id));
     if (!unchanged) {
       ops.push(replaceField([...base, "splitWith"], expense.splitWith, splitWith));
       changes.push(

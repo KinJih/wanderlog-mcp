@@ -72,7 +72,7 @@ export function formatCandidateList(matches: ExpenseMatch[], limit = 10, trip?: 
  */
 export function formatExpense(expense: Expense, trip?: TripPlan): string {
   const currency = inline(expense.amount?.currencyCode ?? "?");
-  const amount = inline(String(expense.amount?.amount ?? "?"));
+  const amount = Number.isFinite(expense.amount?.amount) ? expense.amount.amount : "?";
   const description = inline(expense.description ?? "") || "(no description)";
   const meta = [expense.category, expense.date]
     .filter(Boolean)
@@ -88,7 +88,11 @@ export function formatExpense(expense: Expense, trip?: TripPlan): string {
 // ---------------------------------------------------------------------------
 
 export function inline(value: string, max = 60) {
-  const text = String(value).replace(/\s+/gu, " ").trim();
+  const text = String(value)
+    .replace(/\s/gu, " ")
+    .replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, "")
+    .replace(/ +/g, " ")
+    .trim();
   return text.length > max ? text.slice(0, max - 1) + "…" : text;
 }
 
@@ -108,24 +112,29 @@ export function bounded<T>(items: T[], render: (item: T) => string, limit = 10) 
 }
 
 function members(trip: TripPlan) {
-  return [...(trip.contributors ?? []), ...(trip.editors ?? [])].filter((m) =>
-    Number.isSafeInteger(m.id),
+  return [...(trip.contributors ?? []), ...(trip.editors ?? [])].filter(
+    (m) =>
+      Number.isSafeInteger(m?.id) &&
+      typeof m.username === "string" &&
+      inline(m.username) &&
+      (m.name == null || typeof m.name === "string"),
   );
 }
 
 export function tripMembers(trip: TripPlan) {
   const names = new Map<number, string>();
-  for (const m of members(trip)) {
+  const roster = members(trip);
+  for (const m of roster) {
     if (!names.has(m.id)) names.set(m.id, inline(m.name ?? "") || inline(m.username));
   }
   const seen = new Set<string>();
   const duplicate = new Set<string>();
   for (const name of names.values()) {
-    if (seen.has(name)) duplicate.add(name);
-    seen.add(name);
+    if (seen.has(name.toLowerCase())) duplicate.add(name.toLowerCase());
+    seen.add(name.toLowerCase());
   }
-  for (const m of members(trip)) {
-    if (duplicate.has(names.get(m.id)!)) names.set(m.id, inline(m.username));
+  for (const m of roster) {
+    if (duplicate.has(names.get(m.id)!.toLowerCase())) names.set(m.id, inline(m.username));
   }
   return names;
 }
@@ -134,30 +143,25 @@ export function isSharedTrip(trip: TripPlan) {
   return tripMembers(trip).size > 1;
 }
 
-function memberError(trip: TripPlan, message: string): never {
-  const candidates = new Map<number, string>();
-  for (const m of members(trip))
-    candidates.set(m.id, [inline(m.name ?? ""), inline(m.username)].filter(Boolean).join(" / "));
-  throw new WanderlogValidationError(
-    `${message} Members: ${bounded([...candidates.values()], (x) => x).join(", ") || "none listed"}.`,
-  );
-}
-
 export function resolveMember(trip: TripPlan, ref: string) {
-  const needle = ref.trim().toLowerCase();
+  const normalize = (value: string) => inline(value, Infinity).toLowerCase();
+  const needle = normalize(ref);
   const hits = new Set<number>();
+  const exact = new Set<number>();
+  const candidates = new Map<number, string>();
   for (const m of members(trip)) {
-    const name = (m.name ?? "").trim().toLowerCase();
-    if (needle && [name, name.split(/\s+/)[0], m.username.trim().toLowerCase()].includes(needle))
-      hits.add(m.id);
+    const name = normalize(m.name ?? "");
+    if (needle && (name === needle || normalize(m.username) === needle)) exact.add(m.id);
+    if (exact.has(m.id) || (needle && name.split(" ")[0] === needle)) hits.add(m.id);
+    candidates.set(m.id, [inline(m.name ?? ""), inline(m.username)].filter(Boolean).join(" / "));
   }
   if (hits.size === 1) return [...hits][0]!;
-  return memberError(
-    trip,
-    hits.size
-      ? `"${inline(ref)}" matches more than one trip member.`
-      : `No trip member matches "${inline(ref)}".`,
-  );
+  const message = hits.size
+    ? `"${inline(ref)}" matches more than one trip member.`
+    : `No trip member matches "${inline(ref)}".`;
+  const ordered = new Set([...exact, ...hits, ...candidates.keys()]);
+  const labels = bounded([...ordered], (id) => candidates.get(id)!);
+  throw new WanderlogValidationError(`${message} Members: ${labels.join(", ") || "none listed"}.`);
 }
 
 export function buildSplitWith(trip: TripPlan, refs: string[]) {
@@ -165,27 +169,35 @@ export function buildSplitWith(trip: TripPlan, refs: string[]) {
   return { type: "individuals", users: [...ids].map((id) => ({ type: "registered", id })) };
 }
 
-export function payerId(expense: Expense) {
-  return (
-    expense.paidByUserId ??
-    (expense.paidByUser?.type === "registered" ? expense.paidByUser.id : undefined)
-  );
+export function registered(user?: UserRef): user is UserRef {
+  return user?.type === "registered" && Number.isSafeInteger(user.id);
+}
+
+export function splitIssue(split: Expense["splitWith"]) {
+  if (split === undefined) return;
+  if (split?.type !== "individuals" || !Array.isArray(split.users))
+    return "unsupported split settings";
+  if (!split.users.every(registered)) return "unsupported split identity";
+}
+
+export function payerId({ paidByUserId: id, paidByUser: user }: Expense) {
+  if (user !== undefined && !registered(user)) return;
+  if (id === undefined) return user?.id;
+  if (Number.isSafeInteger(id) && (!user || user.id === id)) return id;
 }
 
 export function splitNames(trip: TripPlan, users: UserRef[]) {
   const names = tripMembers(trip);
-  return bounded(
-    users,
-    (u) => (u.type === "registered" && names.get(u.id)) || "unknown member",
-    5,
-  ).join(" + ");
+  return bounded(users, (u) => (registered(u) && names.get(u.id)) || "unknown member", 5).join(
+    " + ",
+  );
 }
 
 export function formatPayerSplit(expense: Expense, trip: TripPlan) {
   const id = payerId(expense);
   const payer = `paid by ${(id !== undefined && tripMembers(trip).get(id)) || "unknown member"}`;
   const split = expense.splitWith;
-  if (split && split.type !== "individuals") return `${payer}, split: ${inline(split.type)}`;
+  if (split && splitIssue(split)) return `${payer}, split: ${inline(split.type)}`;
   return split?.users?.length
     ? `${payer}, split between ${splitNames(trip, split.users)}`
     : `${payer}, not split`;
@@ -193,10 +205,11 @@ export function formatPayerSplit(expense: Expense, trip: TripPlan) {
 
 export function formatPayments(trip: TripPlan) {
   const names = tripMembers(trip);
-  const label = (u?: UserRef) => (u?.type === "registered" && names.get(u.id)) || "unknown member";
+  const label = (u?: UserRef) => (registered(u) && names.get(u.id)) || "unknown member";
   return bounded(trip.itinerary.budget?.payments ?? [], (p) => {
-    const when = p.paidAt ? ` on ${inline(p.paidAt.slice(0, 10))}` : "";
-    return `${label(p.fromUser)} → ${label(p.toUser)} ${inline(p.amount?.currencyCode ?? "?")} ${p.amount?.amount ?? "?"}${when}`;
+    const amount = p.amount?.amount;
+    const when = typeof p.paidAt === "string" ? ` on ${inline(p.paidAt.slice(0, 10))}` : "";
+    return `${label(p.fromUser)} → ${label(p.toUser)} ${inline(p.amount?.currencyCode ?? "?")} ${Number.isFinite(amount) ? amount : "invalid amount"}${when}`;
   });
 }
 
