@@ -5,15 +5,18 @@ import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
 import { mockBookingContext } from "./helpers/booking-fixtures.ts";
 
 describe("renameTrip", () => {
-  it("submits one trimmed title replacement", async () => {
-    const { ctx, entry, submit } = mockBookingContext(queenstownTrip);
-    const result = await renameTrip(ctx, { trip_key: "k", title: "  Winter break " });
-    expect(result.isError).toBeUndefined();
-    expect(submit).toHaveBeenCalledExactlyOnceWith([
-      { p: ["title"], od: queenstownTrip.title, oi: "Winter break" },
-    ]);
-    expect(entry.snapshot.title).toBe("Winter break");
-  });
+  it.each(["Winter break", "😀".repeat(200)])(
+    "submits one trimmed title replacement (case %#)",
+    async (title) => {
+      const { ctx, entry, submit } = mockBookingContext(queenstownTrip);
+      const result = await renameTrip(ctx, { trip_key: "k", title: "  " + title + " " });
+      expect(result.isError).toBeUndefined();
+      expect(submit).toHaveBeenCalledExactlyOnceWith([
+        { p: ["title"], od: queenstownTrip.title, oi: title },
+      ]);
+      expect(entry.snapshot.title).toBe(title);
+    },
+  );
 
   it("skips an unchanged title after trimming", async () => {
     const { ctx, submit } = mockBookingContext(queenstownTrip);
@@ -22,9 +25,12 @@ describe("renameTrip", () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
-  it.each(["   ", "x".repeat(201)])("rejects invalid title length (case %#)", async (title) => {
-    const { ctx, submit } = mockBookingContext(queenstownTrip);
-    expect((await renameTrip(ctx, { trip_key: "k", title })).isError).toBe(true);
-    expect(submit).not.toHaveBeenCalled();
-  });
+  it.each(["   ", "x".repeat(201), "😀".repeat(201), "\uD800"])(
+    "rejects invalid title (case %#)",
+    async (title) => {
+      const { ctx, submit } = mockBookingContext(queenstownTrip);
+      expect((await renameTrip(ctx, { trip_key: "k", title })).isError).toBe(true);
+      expect(submit).not.toHaveBeenCalled();
+    },
+  );
 });

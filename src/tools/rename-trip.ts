@@ -20,7 +20,10 @@ export async function renameTrip(
 ): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
   try {
     const title = args.title.trim();
-    if (!title || title.length > 200) {
+    if (/\p{Surrogate}/u.test(title)) {
+      throw new WanderlogValidationError("Trip title contains an unpaired surrogate.");
+    }
+    if (!title || [...title].length > 200) {
       throw new WanderlogValidationError("Trip title must be between 1 and 200 characters.");
     }
     const text = await submitOp(ctx, args.trip_key, async (entry, submit) => {

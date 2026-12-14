@@ -28,9 +28,14 @@ type Candidate = {
   blockIndex: number;
 };
 
+function oneLine(text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > 60 ? `${flat.slice(0, 57)}…` : flat;
+}
+
 function describeChecklist({ block, section }: Candidate): string {
-  const title = block.title?.trim();
-  return `${title ? `"${title}"` : "(untitled)"} (id:${block.id}) — ${sectionLabel(section)}`;
+  const title = oneLine(block.title ?? "");
+  return `${title ? `"${title}"` : "(untitled)"} (id:${block.id}) — ${oneLine(sectionLabel(section))}`;
 }
 
 function selectChecklist(trip: TripPlan, args: Args): Candidate {
@@ -45,27 +50,57 @@ function selectChecklist(trip: TripPlan, args: Args): Candidate {
 
   const ref = args.checklist.trim();
   const query = ref.toLowerCase();
-  const idRef = /^id:(-?\d+)$/.exec(query);
-  const id = Number(idRef?.[1]);
-  const matches = candidates.filter(({ block }) =>
-    idRef
-      ? Number.isSafeInteger(id) && block.id === id
-      : query !== "" && block.title?.trim().toLowerCase() === query,
+  const titleMatches = candidates.filter(
+    ({ block }) => query !== "" && block.title?.trim().toLowerCase() === query,
   );
+  let matches = titleMatches;
+  if (query.startsWith("id:")) {
+    const id = Number(/^id:(0|[1-9]\d*)$/i.exec(ref)?.[1]);
+    if (!Number.isSafeInteger(id)) {
+      throw new WanderlogValidationError(
+        "Invalid checklist ID. Use id:<blockId> with a nonnegative safe integer and no leading zeros.",
+      );
+    }
+    if (titleMatches.some(({ block }) => block.id !== id)) {
+      throw new WanderlogValidationError(
+        "This reference also matches a checklist title. Titles beginning with id: cannot be selected by title.",
+        "Use the checklist's actual id:<blockId> or narrow the search by day.",
+      );
+    }
+    matches = candidates.filter(({ block }) => block.id === id);
+  }
   if (!matches.length) {
     const list = candidates.map(describeChecklist).join("\n") || "(none)";
     throw new WanderlogError(
-      `Checklist "${ref}" not found. Available checklists:\n${list}`,
+      `Checklist "${oneLine(ref)}" not found. Available checklists:\n${list}`,
       "not_found",
     );
   }
   if (matches.length > 1) {
     throw new WanderlogValidationError(
-      `Checklist "${ref}" is ambiguous:\n${matches.map(describeChecklist).join("\n")}`,
+      `Checklist "${oneLine(ref)}" is ambiguous:\n${matches.map(describeChecklist).join("\n")}`,
       "Retry with a unique id:<blockId> or narrow the search by day.",
     );
   }
-  return matches[0]!;
+  const match = matches[0]!;
+  const id = match.block.id;
+  if (!Number.isSafeInteger(id) || id < 0) {
+    throw new WanderlogValidationError("The selected checklist has an invalid block ID.");
+  }
+  if (
+    trip.itinerary.sections.some((section, sectionIndex) =>
+      section.blocks.some(
+        (block, blockIndex) =>
+          block.id === id &&
+          (sectionIndex !== match.sectionIndex || blockIndex !== match.blockIndex),
+      ),
+    )
+  ) {
+    throw new WanderlogValidationError(
+      "The selected checklist shares its block ID with another block in this trip.",
+    );
+  }
+  return match;
 }
 
 export async function removeChecklist(
