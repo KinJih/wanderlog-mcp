@@ -67,8 +67,10 @@ and a ryokan in Shinjuku."
 | `wanderlog_backup_trip`               | Save an account-specific local backup of itinerary sections and blocks                                          |
 | `wanderlog_restore_trip`              | Preview changes, then restore the same trip with explicit approval                                              |
 | `wanderlog_check_conflicts`           | Check a trip or one day for overlapping visits, invalid times, and booking date conflicts                       |
+| `wanderlog_set_travel_mode`           | Save walking, driving or transit for travel to a day stop, or clear the override                                |
 | `wanderlog_get_travel_times`          | Get travel times and distances for a day or between two places in a trip                                        |
 | `wanderlog_get_trip`                  | View a full itinerary, or filter to a single day                                                                |
+| `wanderlog_list_members`              | List registered contributors and editors by display name and username                                           |
 | `wanderlog_list_sections`             | List a trip's lists, days and reservation sections with item counts                                             |
 | `wanderlog_get_trip_url`              | Get a shareable wanderlog.com link                                                                              |
 | `wanderlog_get_trip_forwarding_email` | Get a trip's `trip+<id>@wanderlog.com` import address                                                           |
@@ -86,12 +88,15 @@ and a ryokan in Shinjuku."
 | `wanderlog_add_transit`               | Add a ferry, bus, or train leg (carrier, from/to, dates/times) to the shared Transit section                    |
 | `wanderlog_update_transit`            | Edit a ferry, bus, or train leg by exact station name or route, list index, or `id:<id>`                        |
 | `wanderlog_add_car_rental`            | Add a rental car with pick-up/drop-off locations and times                                                      |
+| `wanderlog_update_car_rental`         | Edit rental pickup, drop-off or confirmation number in the itinerary                                            |
 | `wanderlog_add_flight`                | Add a flight (code, airline, airports, dates/times) to the Flights section                                      |
 | `wanderlog_edit_flight`               | Change a flight's departure/arrival date or time in place                                                       |
 | `wanderlog_get_block_json`            | Show every stored field of one block, with internal IDs removed                                                 |
 | `wanderlog_add_checklist`             | Add a pre-trip or per-day checklist                                                                             |
 | `wanderlog_set_checklist_item`        | Tick or untick a checklist item by its text                                                                     |
 | `wanderlog_add_checklist_item`        | Append unchecked items to an existing checklist                                                                 |
+| `wanderlog_remove_checklist_item`     | Delete a single checklist item by exact text, keeping the checklist                                             |
+| `wanderlog_reorder_checklist_items`   | Move a single item to a new 1-based position in the same checklist                                              |
 | `wanderlog_remove_checklist`          | Delete a whole checklist by exact title or `id:<blockId>`, optionally filtered by day                           |
 | `wanderlog_set_budget`                | Set the trip limit in an ISO 4217 currency or store zero to clear it                                            |
 | `wanderlog_get_budget_summary`        | Show spending and balances by currency, with optional approximate conversion using Wanderlog rates              |
@@ -115,6 +120,13 @@ and a ryokan in Shinjuku."
 | `wanderlog_add_journal`               | Add a journal stop: a place + date/time + text entry                                                            |
 | `wanderlog_edit_journal`              | Edit a journal stop's title, text, or date/time (or the journal summary)                                        |
 | `wanderlog_remove_journal`            | Remove a journal stop by title (with an optional date filter)                                                   |
+
+### Editing trip details
+
+- Use `wanderlog_list_members` to find usernames for expenses. The list covers registered contributors and editors available in the trip data.
+- To move a checklist item, pass `checklist: "Packing"`, `item: "Passport"` and `position: 1` to `wanderlog_reorder_checklist_items`. To remove just that item, use `wanderlog_remove_checklist_item` with the same checklist and item. Both require exact text (case-insensitive). For duplicates, also provide the current 1-based `item_position`. Select a checklist by exact title or `id:<blockId>`, optionally within a day.
+- To walk to the museum on day 2, call `wanderlog_set_travel_mode` with `day: "day 2"`, `place_ref: "Museum"` and `mode: "walking"`. The mode belongs to the destination and moves with it. Other options are `driving`, `transit` and `default` (clear the override). See the saved mode in the detailed trip view.
+- To edit a rental car, pass `rental: "#1"` and the changed fields, e.g. `dropoff_time: "17:00"`, to `wanderlog_update_car_rental`. Count only rental cars in the full trip. An exact location, route (`Airport -> Downtown`) or `id:<id>` also works. An empty confirmation number clears it. This only changes the itinerary record. Contact the provider to change a reservation.
 
 Hotel and transit edits use separate indices in listing order across the full trip. Use `#2` for a hotel marked `[hotel #2]` in `wanderlog_get_trip`. For transit, count from the full trip listing because a day-filtered view can omit earlier bookings. A bare number can also match an exact name. Ambiguity and not-found errors list every booking of that type with its index where available. Hotels hidden from the trip listing require a usable `id:<id>` and have no index.
 

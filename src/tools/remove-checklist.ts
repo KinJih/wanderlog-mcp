@@ -38,7 +38,7 @@ function describeChecklist({ block, section }: Candidate): string {
   return `${title ? `"${title}"` : "(untitled)"} (id:${block.id}) — ${oneLine(sectionLabel(section))}`;
 }
 
-function selectChecklist(trip: TripPlan, args: Args): Candidate {
+export function selectChecklist(trip: TripPlan, args: Args): Candidate {
   const day = args.day === undefined ? undefined : resolveDay(trip, args.day);
   const candidates: Candidate[] = [];
   trip.itinerary.sections.forEach((section, sectionIndex) => {

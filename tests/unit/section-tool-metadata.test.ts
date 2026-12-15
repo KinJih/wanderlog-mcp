@@ -83,6 +83,24 @@ describe("custom-section MCP tool metadata", () => {
     );
   });
 
+  it("publishes trip editing and member tools with required selectors", async () => {
+    const { tools } = await client.listTools();
+    const byName = new Map(tools.map((tool) => [tool.name, tool]));
+    const selectors = {
+      list_members: ["trip_key"],
+      remove_checklist_item: ["trip_key", "checklist", "item"],
+      reorder_checklist_items: ["trip_key", "checklist", "item", "position"],
+      set_travel_mode: ["trip_key", "day", "place_ref", "mode"],
+      update_car_rental: ["trip_key", "rental"],
+    };
+    for (const [name, required] of Object.entries(selectors)) {
+      const tool = byName.get("wanderlog_" + name);
+      expect(tool?.inputSchema.required).toEqual(required);
+      expect(tool?.annotations?.readOnlyHint).toBe(name === "list_members");
+      expect(tool?.annotations?.destructiveHint).toBe(name === "remove_checklist_item");
+    }
+  });
+
   it("publishes optional filters for editing notes", async () => {
     const { tools } = await client.listTools();
     const tool = tools.find(({ name }) => name === "wanderlog_edit_note");

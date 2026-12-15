@@ -111,7 +111,7 @@ export function bounded<T>(items: T[], render: (item: T) => string, limit = 10) 
   return lines;
 }
 
-function members(trip: TripPlan) {
+export function members(trip: TripPlan) {
   return [...(trip.contributors ?? []), ...(trip.editors ?? [])].filter(
     (m) =>
       Number.isSafeInteger(m?.id) &&

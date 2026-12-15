@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `wanderlog_remove_checklist_item` and `wanderlog_reorder_checklist_items` remove and move individual checklist items by exact text.
+- `wanderlog_list_members` lists registered contributors and editors for expense splitting.
+- `wanderlog_set_travel_mode` saves or clears the travel mode for a destination on a given day. Detailed trip views include the saved mode.
+- `wanderlog_update_car_rental` edits pickup and drop-off locations, dates, times and the confirmation number in the itinerary.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added

@@ -248,6 +248,7 @@ function formatPlaceBlock(block: PlaceBlock, format: ResponseFormat): string | n
   }
 
   const parts = [`${time}${p.name}`];
+  if (block.travelMode) parts.push(`Travel to this stop: ${block.travelMode}`);
   if (p.rating) parts.push(`★${p.rating} (${p.user_ratings_total ?? 0} reviews)`);
   if (p.types?.length) parts.push(`[${p.types.slice(0, 3).join(", ")}]`);
   if (p.formatted_address) parts.push(p.formatted_address);

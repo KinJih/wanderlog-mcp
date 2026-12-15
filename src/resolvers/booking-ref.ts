@@ -1,15 +1,15 @@
 // Adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
 import { WanderlogError } from "../errors.js";
 import { formatBlockLine } from "../formatters/trip-summary.js";
-import type { Block, PlaceBlock, TransitBlock, TripPlan } from "../types.js";
-import { isTransitBlock } from "../types.js";
+import type { Block, PlaceBlock, RentalCarBlock, TransitBlock, TripPlan } from "../types.js";
+import { isRentalCarBlock, isTransitBlock } from "../types.js";
 
-type BookingKind = "transit" | "hotel";
+type BookingKind = "transit" | "hotel" | "rentalCar";
 type BookingPlaceBlock = Omit<PlaceBlock, "place"> & { place?: { name?: string } | null };
 type BookingMatch = {
   sectionIndex: number;
   blockIndex: number;
-  block: BookingPlaceBlock | TransitBlock;
+  block: BookingPlaceBlock | TransitBlock | RentalCarBlock;
   label: string;
 };
 
@@ -40,14 +40,21 @@ function describe(
     };
   }
 
-  const departure = block.depart?.place?.name ?? "";
-  const arrival = block.arrive?.place?.name ?? "";
+  const { depart, arrive, service } =
+    block.type === "rentalCar"
+      ? { depart: block.pickUp, arrive: block.dropOff, service: "rental car" }
+      : {
+          depart: block.depart,
+          arrive: block.arrive,
+          service: [block.type, block.carrier].filter(Boolean).join(" "),
+        };
+  const departure = depart?.place?.name ?? "";
+  const arrival = arrive?.place?.name ?? "";
   const from = normalize(departure);
   const to = normalize(arrival);
-  const date = block.depart?.date || block.arrive?.date || "";
-  const time = block.depart?.date ? block.depart.time : block.arrive?.time;
+  const date = depart?.date || arrive?.date || "";
+  const time = depart?.date ? depart.time : arrive?.time;
   const when = [date, date ? time : undefined].filter(Boolean).join(" ");
-  const service = [block.type, block.carrier].filter(Boolean).join(" ");
   return {
     label: `${service} ${JSON.stringify(departure || "?")} -> ${JSON.stringify(arrival || "?")} (${when || "date unavailable"})`,
     names: [from, to],
@@ -65,7 +72,8 @@ export function listBookings(trip: TripPlan, kind: BookingKind) {
         kind === "hotel" &&
         isBookingPlaceBlock(block) &&
         (section.type === "hotels" || !!block.hotel);
-      if (transit || hotel) {
+      const car = kind === "rentalCar" && isRentalCarBlock(block);
+      if (transit || hotel || car) {
         const index = formatBlockLine(block, "concise") ? ++visibleCount : undefined;
         bookings.push({ sectionIndex, blockIndex, block, index });
       }
@@ -108,7 +116,8 @@ export function resolveBookingRef(trip: TripPlan, ref: string, kind: BookingKind
     ...booking,
     ...describe(booking.block),
   }));
-  const kindLabel = kind === "transit" ? "transit booking" : "hotel";
+  const kindLabel =
+    kind === "transit" ? "transit booking" : kind === "rentalCar" ? "rental car" : "hotel";
   const index = /^(#?)(\d+)$/.exec(trimmed);
   const idRef = /^id:(-?\d+)$/i.exec(trimmed);
   const id = Number(idRef?.[1]);
