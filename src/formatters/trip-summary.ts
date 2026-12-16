@@ -2,7 +2,7 @@
 // Partial hotel-date formatting adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
 import { formatTime } from "./time.js";
 import { tripForwardingEmail } from "../forwarding-email.js";
-import { deltaToMarkdown } from "../rich-text.js";
+import { collapseWhitespace, deltaToMarkdown } from "../rich-text.js";
 import type {
   Block,
   ChecklistBlock,
@@ -297,7 +297,7 @@ function formatChecklistBlock(block: ChecklistBlock, format: ResponseFormat): st
     const checked = items.filter((i) => i.checked).length;
     const itemPreviews = items.slice(0, 5).map((i) => {
       const mark = i.checked ? "[x]" : "[ ]";
-      const text = deltaToMarkdown(i.text).replace(/\s+/g, " ").trim();
+      const text = collapseWhitespace(deltaToMarkdown(i.text));
       return `${mark} ${text || "(empty)"}`;
     });
     const suffix = items.length > 5 ? ` (+${items.length - 5} more)` : "";
@@ -307,7 +307,7 @@ function formatChecklistBlock(block: ChecklistBlock, format: ResponseFormat): st
 
   const lines = items.map((i) => {
     const mark = i.checked ? "[x]" : "[ ]";
-    const text = deltaToMarkdown(i.text).replace(/\s+/g, " ").trim();
+    const text = collapseWhitespace(deltaToMarkdown(i.text));
     return `  ${mark} ${text || "(empty)"}`;
   });
   const checked = items.filter((i) => i.checked).length;

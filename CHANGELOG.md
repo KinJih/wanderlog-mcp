@@ -13,6 +13,11 @@ All notable changes to this project are documented here. The format follows
 - `wanderlog_set_travel_mode` saves or clears the travel mode for a destination on a given day. Detailed trip views include the saved mode.
 - `wanderlog_update_car_rental` edits pickup and drop-off locations, dates, times and the confirmation number in the itinerary.
 
+### Fixed
+
+- Checklist item edits now match the whitespace shown in trip views and require a position for duplicate text.
+- Setting travel mode and reordering places now require clarification when a full name such as First Avenue and an ordinal would select different stops.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added

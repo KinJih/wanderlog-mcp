@@ -3,6 +3,7 @@ import { formatBlockLine } from "../../src/formatters/trip-summary.ts";
 import { removeChecklistItem, reorderChecklistItems } from "../../src/tools/checklist-items.ts";
 import { getTravelTimes } from "../../src/tools/get-travel-times.ts";
 import { listMembers } from "../../src/tools/list-members.ts";
+import { reorderPlaces } from "../../src/tools/reorder-places.ts";
 import { setTravelMode } from "../../src/tools/set-travel-mode.ts";
 import type { ChecklistBlock, PlaceBlock } from "../../src/types.ts";
 import { bookingTrip, mockBookingContext, place } from "./helpers/booking-fixtures.ts";
@@ -61,6 +62,27 @@ it("rejects partial matches, invalid positions and unresolved duplicates", async
   ).toBeUndefined();
   expect(entry.snapshot.itinerary.sections[0]!.blocks[0]).toEqual(packing);
 });
+it("requires a position when checklist items have the same displayed whitespace", async () => {
+  const first = { id: 50, checked: true, text: { ops: [{ insert: "Pack\nhat\n" }] } };
+  const second = { id: 51, checked: false, text: { ops: [{ insert: "Pack hat\n" }] } };
+  const list = { ...packing, items: [first, second] };
+  expect(formatBlockLine(list, "detailed")?.match(/Pack hat/g)).toHaveLength(2);
+  const { ctx, entry, submit } = setupList(list);
+  const args = { ...itemArgs, item: "Pack hat" };
+  expect((await removeChecklistItem(ctx, args)).content[0]!.text).toContain("item_position (1, 2)");
+  expect((await reorderChecklistItems(ctx, { ...args, position: 1 })).isError).toBe(true);
+  expect(submit).not.toHaveBeenCalled();
+
+  const move = { ...args, item: " PACK\t  hat ", item_position: 1, position: 2 };
+  expect((await reorderChecklistItems(ctx, move)).isError).toBeUndefined();
+  expect(entry.snapshot.itinerary.sections[0]!.blocks[0]).toEqual({
+    ...list,
+    items: [second, first],
+  });
+  expect((await removeChecklistItem(ctx, { ...args, item_position: 2 })).isError).toBeUndefined();
+  expect(entry.snapshot.itinerary.sections[0]!.blocks[0]).toEqual({ ...list, items: [second] });
+});
+
 it("rejects unverifiable checklist edits after a concurrent change", async () => {
   const { ctx, refreshAfterSubmit } = setupList();
   refreshAfterSubmit((saved) => {
@@ -101,6 +123,52 @@ it("saves the destination mode, uses it for travel times and clears it", async (
   await setTravelMode(ctx, { ...walk, mode: "default" });
   expect(entry.snapshot.itinerary.sections[0]!.blocks).toEqual([start, end]);
 });
+it("requires clarification when a literal stop name conflicts with an ordinal", async () => {
+  const park = { ...start, place: place("Park Avenue") };
+  const first = { ...end, place: place("First Avenue") };
+  const { ctx, submit, entry } = setupDay(park, first);
+  const result = await setTravelMode(ctx, { ...walk, place_ref: "First Avenue" });
+  expect(result.isError).toBe(true);
+  expect(result.content[0]!.text).toContain("Park Avenue");
+  expect(result.content[0]!.text).toContain("First Avenue");
+  expect(submit).not.toHaveBeenCalled();
+  expect(
+    (await setTravelMode(ctx, { ...walk, place_ref: "1st First Avenue" })).isError,
+  ).toBeUndefined();
+  expect(entry.snapshot.itinerary.sections[0]!.blocks).toEqual([
+    park,
+    { ...first, travelMode: "walking" },
+  ]);
+});
+
+it("also refuses to reorder a stop when its full name and ordinal disagree", async () => {
+  const { ctx, submit } = setupDay(
+    { ...start, place: place("Park Avenue") },
+    { ...end, place: place("First Avenue") },
+  );
+  const result = await reorderPlaces(ctx, {
+    trip_key: "k",
+    day: walk.day,
+    place_ref: "First Avenue",
+    position: 2,
+  });
+  expect(result.isError).toBe(true);
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it.each(["First Avenue", "2nd Avenue", "Last Avenue"])(
+  "accepts an unambiguous literal destination %s",
+  async (name) => {
+    const stop = { ...end, place: place(name) };
+    const { ctx, entry } = setupDay(start, stop);
+    expect((await setTravelMode(ctx, { ...walk, place_ref: name })).isError).toBeUndefined();
+    expect(entry.snapshot.itinerary.sections[0]!.blocks).toEqual([
+      start,
+      { ...stop, travelMode: "walking" },
+    ]);
+  },
+);
+
 it("rejects ambiguous stops and stale travel mode writes", async () => {
   const { ctx, submit, refreshAfterSubmit } = setupDay(start, end, { ...end, id: 7 });
   expect((await setTravelMode(ctx, walk)).isError).toBe(true);

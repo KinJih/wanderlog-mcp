@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
+import { collapseWhitespace } from "../rich-text.js";
 import { isChecklistBlock } from "../types.js";
 import { findBlocksById } from "./bookings-shared.js";
 import { validatePosition } from "./organization-shared.js";
@@ -14,7 +15,9 @@ export const removeChecklistItemInputSchema = {
     .string()
     .trim()
     .min(1)
-    .describe("Exact visible item text, ignoring case and surrounding whitespace."),
+    .describe(
+      "Exact visible item text, ignoring case and treating runs of whitespace as one space.",
+    ),
   item_position: z
     .number()
     .int()
@@ -51,10 +54,10 @@ async function changeItem(
   try {
     const text = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const { block, sectionIndex, blockIndex } = selectChecklist(entry.snapshot, args);
-      const query = args.item.trim().toLowerCase();
+      const query = collapseWhitespace(args.item).toLowerCase();
       const matches = block.items.flatMap((item, i) =>
         query &&
-        extractDeltaText(item.text).trim().toLowerCase() === query &&
+        collapseWhitespace(extractDeltaText(item.text)).toLowerCase() === query &&
         (args.item_position === undefined || args.item_position === i + 1)
           ? [i]
           : [],
