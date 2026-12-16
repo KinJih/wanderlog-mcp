@@ -4,7 +4,7 @@
 
 ## 📍 v0.6.0 基本操作
 
-### 第一批（程式與單元測試完成，待實機驗證）
+### ✅ 第一批（真實 API 驗證完成）
 
 - [x] set_travel_mode 設定或清除當日景點交通方式
 - [x] list_members 列出可供分帳的旅行成員
@@ -17,9 +17,7 @@
 - 第一批已從先前討論恢復並整合。README、CHANGELOG、MCP 註冊和測試已同步。版本維持 0.5.0，尚未發布。
 - [x] 已修正第一批審查的兩個誤選問題。清單比對統一空白，交通方式與景點排序遇到全名和序數指向不同景點時會先要求釐清。
 - 已通過 format:check、lint（0 錯誤、49 警告）、typecheck、build、68 個檔案共 1,155 項單元測試。
-- [ ] 補驗五項工具的實際讀寫。本次環境沒有綁定 Wanderlog 憑證及旅行變數，npm run test:integration 在載入 .env 時停止，未改動任何線上旅行。
-- [ ] 先確認連線與專用測試旅行身分。新增的自動化案例在 tests/integration/mutations.test.ts 和 transit-mutations.test.ts，沿用套件既有流程建立及清除拋棄式旅行，並透過 REST 核對寫入。這兩個套件不會直接使用 WANDERLOG_TRIP_KEY 指向的旅行。具備本機環境變數時可執行 npx vitest run tests/integration/mutations.test.ts tests/integration/transit-mutations.test.ts。僅有 HTTP Secret 時須先確認 REST 與 WebSocket 驗證方式。
-- 第二批尚未開工，從 set_section_style 開始。若新環境未帶入本次提交，先還原提交再繼續。
+- [x] 在 b9b65ae 核對 MCP Development Test 身分與 REST、WebSocket 連線。mutations.test.ts 和 transit-mutations.test.ts 共 24 項實測通過，涵蓋五項工具，已確認無本次建立的旅行殘留。
 
 ### 📍 第二批（新 session）
 
