@@ -8,6 +8,7 @@ import { annotatePlace } from "../../src/tools/annotate-place.ts";
 import { addSection } from "../../src/tools/add-section.ts";
 import { removeChecklistItem, reorderChecklistItems } from "../../src/tools/checklist-items.ts";
 import { listMembers } from "../../src/tools/list-members.ts";
+import { setSectionStyle } from "../../src/tools/set-section-style.ts";
 import { setTravelMode } from "../../src/tools/set-travel-mode.ts";
 import { createTrip } from "../../src/tools/create-trip.ts";
 import { deleteSection } from "../../src/tools/delete-section.ts";
@@ -215,6 +216,23 @@ describe("Mutation tools (live round-trip)", () => {
       expect(saved!.travelMode ?? null).toBe(mode === "default" ? null : mode);
     }
   }, 30_000);
+
+  it("persists the day marker color and icon", async () => {
+    expect(tripKey).toBeDefined();
+    expect(
+      await setSectionStyle(ctx, {
+        trip_key: tripKey!,
+        day: "day 1",
+        color: "#17b978",
+        icon: "subway",
+      }),
+    ).not.toHaveProperty("isError");
+    const trip = await ctx.rest.getTrip(tripKey!);
+    expect(trip.itinerary.sections.find((s) => s.date === "2099-01-01")).toMatchObject({
+      placeMarkerColor: "#17b978",
+      placeMarkerIcon: "subway",
+    });
+  }, 30000);
 
   it("round-trips safe custom-section lifecycle operations", async () => {
     expect(tripKey).toBeDefined();

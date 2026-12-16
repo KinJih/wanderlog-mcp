@@ -208,7 +208,7 @@ export function formatPayments(trip: TripPlan) {
   const label = (u?: UserRef) => (registered(u) && names.get(u.id)) || "unknown member";
   return bounded(trip.itinerary.budget?.payments ?? [], (p) => {
     const amount = p.amount?.amount;
-    const when = typeof p.paidAt === "string" ? ` on ${inline(p.paidAt.slice(0, 10))}` : "";
+    const when = typeof p.paidAt === "string" ? ` on ${inline(p.paidAt)}` : "";
     return `${label(p.fromUser)} → ${label(p.toUser)} ${inline(p.amount?.currencyCode ?? "?")} ${Number.isFinite(amount) ? amount : "invalid amount"}${when}`;
   });
 }
@@ -230,4 +230,21 @@ export function budgetError(err: unknown) {
   const message =
     err instanceof WanderlogError ? err.toUserMessage() : "Unable to process this budget.";
   return { content: [{ type: "text" as const, text: inline(message, 1500) }], isError: true };
+}
+
+const digits = new Map<string, number>();
+
+export function fractionDigits(currency: string) {
+  if (!digits.has(currency)) {
+    const options = new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency,
+    }).resolvedOptions();
+    digits.set(currency, options.maximumFractionDigits ?? 2);
+  }
+  return digits.get(currency)!;
+}
+
+export function minor(code: string, value: number) {
+  return Math.sign(value) * Math.round(Math.abs(value) * 10 ** fractionDigits(code));
 }

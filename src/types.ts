@@ -259,6 +259,7 @@ export type BudgetPayment = {
 };
 
 export type Budget = {
+  simplifyDebt?: boolean;
   amount?: ExpenseAmount;
   expenses?: Expense[];
   payments?: BudgetPayment[];

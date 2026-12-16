@@ -88,6 +88,10 @@ describe("custom-section MCP tool metadata", () => {
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
     const selectors = {
       list_members: ["trip_key"],
+      set_section_style: ["trip_key"],
+      add_payment: ["trip_key", "from", "to", "amount", "currency"],
+      remove_payment: ["trip_key", "from", "to", "amount", "currency"],
+      set_simplify_debt: ["trip_key", "enabled"],
       remove_checklist_item: ["trip_key", "checklist", "item"],
       reorder_checklist_items: ["trip_key", "checklist", "item", "position"],
       set_travel_mode: ["trip_key", "day", "place_ref", "mode"],
@@ -97,7 +101,9 @@ describe("custom-section MCP tool metadata", () => {
       const tool = byName.get("wanderlog_" + name);
       expect(tool?.inputSchema.required).toEqual(required);
       expect(tool?.annotations?.readOnlyHint).toBe(name === "list_members");
-      expect(tool?.annotations?.destructiveHint).toBe(name === "remove_checklist_item");
+      expect(tool?.annotations?.destructiveHint).toBe(
+        name === "remove_checklist_item" || name === "remove_payment",
+      );
     }
   });
 

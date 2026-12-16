@@ -71,6 +71,10 @@ and a ryokan in Shinjuku."
 | `wanderlog_get_travel_times`          | Get travel times and distances for a day or between two places in a trip                                        |
 | `wanderlog_get_trip`                  | View a full itinerary, or filter to a single day                                                                |
 | `wanderlog_list_members`              | List registered contributors and editors by display name and username                                           |
+| `wanderlog_set_section_style`         | Set a place list or day's marker color and icon                                                                 |
+| `wanderlog_add_payment`               | Record a repayment between two registered members                                                               |
+| `wanderlog_remove_payment`            | Remove one matching repayment                                                                                   |
+| `wanderlog_set_simplify_debt`         | Enable or disable Wanderlog debt simplification                                                                 |
 | `wanderlog_list_sections`             | List a trip's lists, days and reservation sections with item counts                                             |
 | `wanderlog_get_trip_url`              | Get a shareable wanderlog.com link                                                                              |
 | `wanderlog_get_trip_forwarding_email` | Get a trip's `trip+<id>@wanderlog.com` import address                                                           |
@@ -124,6 +128,9 @@ and a ryokan in Shinjuku."
 ### Editing trip details
 
 - Use `wanderlog_list_members` to find usernames for expenses. The list covers registered contributors and editors available in the trip data.
+- For map markers, pass either `section` (exact list heading) or `day` (such as `day 2`). Supply a hex `color` like `#17b978`, an `icon` (`map-marker`, `bed`, `airplane`, `subway`, or `car`), or both.
+- Repayments record a ledger entry only. Use `from` and `to` usernames, a positive `amount` and ISO `currency`. Confirm an intentional repeat before setting `allow_duplicate: true`. For removal, use the same fields and supply the exact `paid_at` timestamp from unfiltered `wanderlog_list_expenses` if several entries match. An ambiguous deletion leaves the ledger unchanged. Two-member writes have unit coverage only.
+- Pass `enabled: true` or `false` to `wanderlog_set_simplify_debt` to change the trip setting. The budget summary still reports each member's net balance separately by currency.
 - To move a checklist item, pass `checklist: "Packing"`, `item: "Passport"` and `position: 1` to `wanderlog_reorder_checklist_items`. To remove just that item, use `wanderlog_remove_checklist_item` with the same checklist and item. Both match exact text ignoring case and treating runs of whitespace, including line breaks, as a single space. For duplicates, also provide the current 1-based `item_position`. Select a checklist by exact title or `id:<blockId>`, optionally within a day.
 - To walk to the museum on day 2, call `wanderlog_set_travel_mode` with `day: "day 2"`, `place_ref: "Museum"` and `mode: "walking"`. The mode belongs to the destination and moves with it. Other options are `driving`, `transit` and `default` (clear the override). See the saved mode in the detailed trip view. If "First Avenue" could also mean the first stop containing "Avenue", use "1st First Avenue" to select the first occurrence of the full name.
 - To edit a rental car, pass `rental: "#1"` and the changed fields, e.g. `dropoff_time: "17:00"`, to `wanderlog_update_car_rental`. Count only rental cars in the full trip. An exact location, route (`Airport -> Downtown`) or `id:<id>` also works. An empty confirmation number clears it. This only changes the itinerary record. Contact the provider to change a reservation.

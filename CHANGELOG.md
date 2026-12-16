@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `wanderlog_set_section_style` edits marker colors and icons for lists and days.
+- `wanderlog_add_payment` and `wanderlog_remove_payment` record and remove repayments between registered members. Unfiltered expense lists show full payment timestamps to distinguish duplicates.
+- `wanderlog_set_simplify_debt` changes the trip's debt simplification setting.
+
 - `wanderlog_remove_checklist_item` and `wanderlog_reorder_checklist_items` remove and move individual checklist items by exact text.
 - `wanderlog_list_members` lists registered contributors and editors for expense splitting.
 - `wanderlog_set_travel_mode` saves or clears the travel mode for a destination on a given day. Detailed trip views include the saved mode.

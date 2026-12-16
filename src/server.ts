@@ -4,6 +4,22 @@
 // Booking editor registration adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AppContext } from "./context.js";
+import {
+  setSectionStyle,
+  setSectionStyleDescription,
+  setSectionStyleInputSchema,
+} from "./tools/set-section-style.js";
+import {
+  addPayment,
+  addPaymentDescription,
+  addPaymentInputSchema,
+  removePayment,
+  removePaymentDescription,
+  removePaymentInputSchema,
+  setSimplifyDebt,
+  setSimplifyDebtDescription,
+  setSimplifyDebtInputSchema,
+} from "./tools/payments.js";
 import { VERSION } from "./version.js";
 import {
   setTravelMode,
@@ -400,6 +416,76 @@ export function buildServer(ctx: AppContext): McpServer {
       annotations: { destructiveHint: true },
     },
     requireAuth(ctx, async (args) => restoreTrip(ctx, args as Parameters<typeof restoreTrip>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_set_section_style",
+    {
+      title: "Set section markers",
+      description: setSectionStyleDescription,
+      inputSchema: setSectionStyleInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    requireAuth(ctx, async (args) =>
+      setSectionStyle(ctx, args as Parameters<typeof setSectionStyle>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_add_payment",
+    {
+      title: "Record a repayment",
+      description: addPaymentDescription,
+      inputSchema: addPaymentInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+    },
+    requireAuth(ctx, async (args) => addPayment(ctx, args as Parameters<typeof addPayment>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_remove_payment",
+    {
+      title: "Remove a repayment",
+      description: removePaymentDescription,
+      inputSchema: removePaymentInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+    },
+    requireAuth(ctx, async (args) =>
+      removePayment(ctx, args as Parameters<typeof removePayment>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_set_simplify_debt",
+    {
+      title: "Set debt simplification",
+      description: setSimplifyDebtDescription,
+      inputSchema: setSimplifyDebtInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    requireAuth(ctx, async (args) =>
+      setSimplifyDebt(ctx, args as Parameters<typeof setSimplifyDebt>[1]),
+    ),
   );
 
   server.registerTool(

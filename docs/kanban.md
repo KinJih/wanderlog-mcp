@@ -19,14 +19,17 @@
 - 已通過 format:check、lint（0 錯誤、49 警告）、typecheck、build、68 個檔案共 1,155 項單元測試。
 - [x] 在 b9b65ae 核對 MCP Development Test 身分與 REST、WebSocket 連線。mutations.test.ts 和 transit-mutations.test.ts 共 24 項實測通過，涵蓋五項工具，已確認無本次建立的旅行殘留。
 
-### 📍 第二批（新 session）
+### 🚧 第二批（開發完成，待雙人還款實測）
 
-- [ ] set_section_style 地圖標記顏色與圖示
-- [ ] add_payment 新增還款
-- [ ] remove_payment 刪除還款
-- [ ] set_simplify_debt 切換簡化債務
+- [x] set_section_style 地圖標記顏色與圖示
+- [x] add_payment 新增還款
+- [x] remove_payment 刪除還款
+- [x] set_simplify_debt 切換簡化債務
 
-先確認免費帳號的實際欄位與操作格式。沿用 v0.5.0 成員識別和金額計算，驗證各幣別還款前後餘額及重複紀錄處理。
+- [x] MCP Development Test 實測標記顏色與圖示、簡化債務，寫入後以 REST 讀回並確認還原。兩項還款工具均拒絕同一成員互付。
+- [x] 沿用既有成員解析與幣別精度計算。單元測試核對 USD、JPY 還款前後餘額、重複新增確認與依時間戳刪除。
+- [x] format:check、lint（0 錯誤、49 警告）、typecheck、build、70 個檔案共 1,170 項單元測試通過。mutations.test.ts 和 expenses.test.ts 共 28 項實測通過，已確認無本次建立的旅行殘留。
+- [ ] 專用旅行只有一名註冊成員且 payments 為空。待有兩名測試成員時，核對官方還款欄位與操作格式，實測新增、重複紀錄、跨幣別餘額、刪除及清理。
 
 ## ⏸️ v0.7.0 官方免費功能
 
