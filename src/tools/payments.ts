@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
@@ -8,6 +7,7 @@ import {
   budgetError,
   emptyBudget,
   fractionDigits,
+  inline,
   minor,
   registered,
   resolveMember,
@@ -35,13 +35,21 @@ export const removePaymentInputSchema = {
     .string()
     .min(1)
     .optional()
-    .describe("Exact timestamp from list_expenses to distinguish repeated payments."),
+    .describe("Exact timestamp from the matching candidates or list_expenses."),
+  candidate_page: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      "Preview matching timestamps, 10 per page starting at 1. This never deletes a payment.",
+    ),
 };
 export const setSimplifyDebtInputSchema = { trip_key, enabled: z.boolean() };
 export const addPaymentDescription =
   "Record a settle-up payment between two registered trip members. No money is transferred. Repeated payments need explicit confirmation.";
 export const removePaymentDescription =
-  "Delete one recorded repayment by sender, recipient, currency and amount. Use paid_at to narrow duplicate matches.";
+  "Delete one recorded repayment by sender, recipient, currency and amount. Use candidate_page to preview matches. Omit candidate_page and supply a unique paid_at to remove a repeated payment.";
 export const setSimplifyDebtDescription =
   "Enable or disable Wanderlog's debt simplification setting without altering payments or expenses.";
 
@@ -55,6 +63,30 @@ function stale(): never {
   );
 }
 
+// Tolerate floating point noise (e.g. 0.1 + 0.2), never a real fractional cent.
+function withinPrecision(value: number, canonical: number) {
+  return Math.abs(value - canonical) <= Number.EPSILON * Math.abs(canonical);
+}
+
+function paymentCandidates(matches: { p: BudgetPayment }[], page: number) {
+  const pageSize = 10;
+  const pages = Math.ceil(matches.length / pageSize);
+  if (page > pages)
+    throw new WanderlogValidationError(`Choose candidate_page between 1 and ${pages}.`);
+  const timestamps = matches
+    .slice((page - 1) * pageSize, page * pageSize)
+    .map(({ p }) =>
+      typeof p.paidAt === "string" && p.paidAt ? inline(p.paidAt) : "(missing timestamp)",
+    );
+  return [
+    `Matching payments (page ${page} of ${pages}): ${timestamps.join(", ")}.`,
+    page < pages ? `Preview more with candidate_page=${page + 1}.` : "",
+    "To remove one, omit candidate_page and supply a unique paid_at. If no timestamp distinguishes it, check Wanderlog.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 export function addPayment(ctx: AppContext, args: AddArgs) {
   return editPayment(ctx, args, "add");
 }
@@ -63,10 +95,13 @@ export function removePayment(ctx: AppContext, args: RemoveArgs) {
 }
 async function editPayment(ctx: AppContext, args: AddArgs & RemoveArgs, action: "add" | "remove") {
   try {
-    const { from, to, amount, currency, trip_key } = z.object(paymentFields).parse(args);
+    const schema = action === "remove" ? removePaymentInputSchema : addPaymentInputSchema;
+    const parsed: AddArgs & RemoveArgs = z.object(schema).parse(args);
+    const { from, to, amount: input, currency, trip_key, paid_at, candidate_page } = parsed;
     const currencyCode = currency.toUpperCase();
-    const units = minor(currencyCode, amount);
-    if (!Number.isSafeInteger(units) || units / 10 ** fractionDigits(currencyCode) !== amount)
+    const units = minor(currencyCode, input);
+    const amount = units / 10 ** fractionDigits(currencyCode);
+    if (!Number.isSafeInteger(units) || units <= 0 || !withinPrecision(input, amount))
       throw new WanderlogValidationError("Use a positive amount within the currency's precision.");
     return await submitOp(ctx, trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
@@ -75,22 +110,33 @@ async function editPayment(ctx: AppContext, args: AddArgs & RemoveArgs, action: 
       if (sender === recipient) throw new WanderlogValidationError("Choose two different members.");
       const budget = trip.itinerary.budget;
       const payments = budget?.payments ?? [];
+      const matchesPayment = (p: BudgetPayment) =>
+        registered(p.fromUser) &&
+        p.fromUser.id === sender &&
+        registered(p.toUser) &&
+        p.toUser.id === recipient &&
+        typeof p.amount?.currencyCode === "string" &&
+        p.amount.currencyCode.toUpperCase() === currencyCode &&
+        Number.isFinite(p.amount.amount) &&
+        minor(currencyCode, p.amount.amount) === units;
+
       const matches = payments
         .map((p, index) => ({ p, index }))
-        .filter(
-          ({ p }) =>
-            registered(p.fromUser) &&
-            p.fromUser.id === sender &&
-            registered(p.toUser) &&
-            p.toUser.id === recipient &&
-            p.amount?.currencyCode?.toUpperCase() === currencyCode &&
-            p.amount.amount === amount &&
-            (action === "add" || args.paid_at === undefined || args.paid_at === p.paidAt),
-        );
+        .filter(({ p }) => matchesPayment(p) && (paid_at === undefined || paid_at === p.paidAt));
       const path = ["itinerary", "budget", "payments"];
-      const expected = structuredClone(payments);
+      // A refresh may contain unrelated edits. Verify only this repayment, including
+      // its timestamp, and account for an identical record already in the ledger.
+      const countTarget = (rows: BudgetPayment[], timestamp: string | undefined) =>
+        rows.filter(
+          (p) =>
+            matchesPayment(p) &&
+            p.paidAt === timestamp &&
+            (action === "remove" || withinPrecision(p.amount!.amount, amount)),
+        ).length;
+      let timestamp: string | undefined;
+      let expected: number;
       if (action === "add") {
-        if (matches.length && args.allow_duplicate !== true)
+        if (matches.length && parsed.allow_duplicate !== true)
           throw new WanderlogValidationError(
             "Matching payment already exists. Confirm before using allow_duplicate.",
           );
@@ -100,7 +146,8 @@ async function editPayment(ctx: AppContext, args: AddArgs & RemoveArgs, action: 
           amount: { amount, currencyCode },
           paidAt: new Date().toISOString(),
         };
-        expected.push(payment);
+        timestamp = payment.paidAt;
+        expected = countTarget(payments, timestamp) + 1;
         if (!budget)
           await submit([
             { p: ["itinerary", "budget"], oi: { ...emptyBudget(), payments: [payment] } },
@@ -109,15 +156,20 @@ async function editPayment(ctx: AppContext, args: AddArgs & RemoveArgs, action: 
         else await submit([{ p: [...path, payments.length], li: payment }]);
       } else {
         if (!matches.length) throw new WanderlogValidationError("No matching payment.");
-        if (matches.length !== 1)
-          throw new WanderlogValidationError(
-            "Multiple matching payments. Supply a unique paid_at from list_expenses.",
-          );
+        if (candidate_page !== undefined)
+          return success(paymentCandidates(matches, candidate_page));
+        if (matches.length !== 1) throw new WanderlogValidationError(paymentCandidates(matches, 1));
         const { index, p } = matches[0]!;
-        expected.splice(index, 1);
+        if (!withinPrecision(p.amount!.amount, amount))
+          throw new WanderlogValidationError(
+            "Stored payment exceeds currency precision. Check it in Wanderlog before deleting.",
+          );
+        timestamp = p.paidAt;
+        expected = 0;
         await submit([{ p: [...path, index], ld: p }]);
       }
-      if (!isDeepStrictEqual(entry.snapshot.itinerary.budget?.payments, expected)) stale();
+      const saved = entry.snapshot.itinerary.budget?.payments;
+      if (!saved || countTarget(saved, timestamp) !== expected) stale();
       return success(
         `${action === "add" ? "Recorded" : "Removed"} payment of ${currencyCode} ${amount}.`,
       );

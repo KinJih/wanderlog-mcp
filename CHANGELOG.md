@@ -19,6 +19,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Section markers follow the names and day numbers in `wanderlog_list_sections`, including the default list and undated days. Repeated dates require a day number.
+- Repayment matching uses currency precision. Removal shows matching timestamps and supports read-only previews with `candidate_page`. Unrelated concurrent payments no longer cause a verification error.
+
 - Checklist item edits now match the whitespace shown in trip views and require a position for duplicate text.
 - Setting travel mode and reordering places now require clarification when a full name such as First Avenue and an ordinal would select different stops.
 

@@ -234,6 +234,26 @@ describe("Mutation tools (live round-trip)", () => {
     });
   }, 30000);
 
+  it("styles the default list by the name shown in list_sections", async () => {
+    expect(tripKey).toBeDefined();
+    expect(
+      await setSectionStyle(ctx, {
+        trip_key: tripKey!,
+        section: "Places to visit",
+        color: "#7045af",
+        icon: "bed",
+      }),
+    ).not.toHaveProperty("isError");
+    const trip = await ctx.rest.getTrip(tripKey!);
+    const places = trip.itinerary.sections.find(
+      (s) =>
+        s.mode === "placeList" &&
+        s.type === "normal" &&
+        (!s.heading || s.heading === "Places to visit"),
+    );
+    expect(places).toMatchObject({ placeMarkerColor: "#7045af", placeMarkerIcon: "bed" });
+  }, 30000);
+
   it("round-trips safe custom-section lifecycle operations", async () => {
     expect(tripKey).toBeDefined();
     for (const heading of ["Food", "Sights"]) {

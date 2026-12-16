@@ -28,7 +28,9 @@
 
 - [x] MCP Development Test 實測標記顏色與圖示、簡化債務，寫入後以 REST 讀回並確認還原。兩項還款工具均拒絕同一成員互付。
 - [x] 沿用既有成員解析與幣別精度計算。單元測試核對 USD、JPY 還款前後餘額、重複新增確認與依時間戳刪除。
-- [x] format:check、lint（0 錯誤、49 警告）、typecheck、build、70 個檔案共 1,170 項單元測試通過。mutations.test.ts 和 expenses.test.ts 共 28 項實測通過，已確認無本次建立的旅行殘留。
+- [x] 修復第二批六項審查問題。還款依幣別精度比對、支援 candidate_page 唯讀分頁，且只驗證目標紀錄。地圖標記沿用清單顯示名稱與含未定日期的天次，重複日期需指定天次。
+- [x] format:check、lint（0 錯誤、49 警告）、typecheck、build、70 個檔案共 1,184 項單元測試通過。
+- [x] mutations.test.ts 與 expenses.test.ts 首輪 28/29 通過，move_place 遇到一次 ShareDB 版本衝突。循序重跑 29/29 通過，含預設清單標記寫入及 REST 讀回，已確認無本次測試旅行殘留。
 - [ ] 專用旅行只有一名註冊成員且 payments 為空。待有兩名測試成員時，核對官方還款欄位與操作格式，實測新增、重複紀錄、跨幣別餘額、刪除及清理。
 
 ## ⏸️ v0.7.0 官方免費功能
