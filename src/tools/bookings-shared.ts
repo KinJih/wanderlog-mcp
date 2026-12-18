@@ -16,7 +16,7 @@ export function requireBookingBlockId(blockId: unknown): number {
   return blockId;
 }
 
-export function findBookingBlocksById(trip: TripPlan, blockId: number) {
+export function findBlocksById(trip: TripPlan, blockId: number) {
   const matches: Array<{ sectionIndex: number; blockIndex: number; block: Block }> = [];
   trip.itinerary.sections.forEach((section, sectionIndex) => {
     section.blocks.forEach((block, blockIndex) => {
@@ -27,7 +27,7 @@ export function findBookingBlocksById(trip: TripPlan, blockId: number) {
 }
 
 export function findBookingWriteTarget(trip: TripPlan, blockId: number) {
-  const [target, duplicate] = findBookingBlocksById(trip, blockId);
+  const [target, duplicate] = findBlocksById(trip, blockId);
   if (duplicate) {
     throw new WanderlogError(
       `Cannot edit booking: block ID ${blockId} is shared by multiple blocks in this trip.`,

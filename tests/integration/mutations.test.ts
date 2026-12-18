@@ -6,6 +6,10 @@ import { addNote } from "../../src/tools/add-note.ts";
 import { addPlace } from "../../src/tools/add-place.ts";
 import { annotatePlace } from "../../src/tools/annotate-place.ts";
 import { addSection } from "../../src/tools/add-section.ts";
+import { removeChecklistItem, reorderChecklistItems } from "../../src/tools/checklist-items.ts";
+import { listMembers } from "../../src/tools/list-members.ts";
+import { setSectionStyle } from "../../src/tools/set-section-style.ts";
+import { setTravelMode } from "../../src/tools/set-travel-mode.ts";
 import { createTrip } from "../../src/tools/create-trip.ts";
 import { deleteSection } from "../../src/tools/delete-section.ts";
 import { getTrip } from "../../src/tools/get-trip.ts";
@@ -193,6 +197,62 @@ describe("Mutation tools (live round-trip)", () => {
       expect(forwardBlocks.find((block) => block.id === original.id)).toEqual(original);
     }
   }, 90_000);
+
+  it("reads the member roster and persists the mode on a destination", async () => {
+    const trip_key = tripKey!;
+    const roster = await listMembers(ctx, { trip_key });
+    expect(roster.isError).toBeFalsy();
+    expect(roster.content[0]!.text).toMatch(/^Registered trip members \(\d+\)/);
+    const readStops = async () =>
+      (await ctx.rest.getTrip(trip_key)).itinerary.sections
+        .find((s) => s.mode === "dayPlan" && s.date === "2099-01-01")!
+        .blocks.filter(isPlaceBlock);
+    const stop = (await readStops())[1]!;
+    const args = { trip_key, day: "day 1", place_ref: stop.place.name };
+    for (const mode of ["walking", "default"] as const) {
+      expect((await setTravelMode(ctx, { ...args, mode })).isError).toBeFalsy();
+      const saved = (await readStops()).find((b) => b.id === stop.id);
+      expect(saved).toBeDefined();
+      expect(saved!.travelMode ?? null).toBe(mode === "default" ? null : mode);
+    }
+  }, 30_000);
+
+  it("persists the day marker color and icon", async () => {
+    expect(tripKey).toBeDefined();
+    expect(
+      await setSectionStyle(ctx, {
+        trip_key: tripKey!,
+        day: "day 1",
+        color: "#17b978",
+        icon: "subway",
+      }),
+    ).not.toHaveProperty("isError");
+    const trip = await ctx.rest.getTrip(tripKey!);
+    expect(trip.itinerary.sections.find((s) => s.date === "2099-01-01")).toMatchObject({
+      placeMarkerColor: "#17b978",
+      placeMarkerIcon: "subway",
+    });
+  }, 30000);
+
+  it("styles the default list by the name shown in list_sections", async () => {
+    expect(tripKey).toBeDefined();
+    expect(
+      await setSectionStyle(ctx, {
+        trip_key: tripKey!,
+        section: "Places to visit",
+        color: "#7045af",
+        icon: "bed",
+      }),
+    ).not.toHaveProperty("isError");
+    const trip = await ctx.rest.getTrip(tripKey!);
+    const places = trip.itinerary.sections.find(
+      (s) =>
+        s.mode === "placeList" &&
+        s.type === "normal" &&
+        (!s.heading || s.heading === "Places to visit"),
+    );
+    expect(places).toMatchObject({ placeMarkerColor: "#7045af", placeMarkerIcon: "bed" });
+  }, 30000);
 
   it("round-trips safe custom-section lifecycle operations", async () => {
     expect(tripKey).toBeDefined();
@@ -431,6 +491,24 @@ describe("Mutation tools (live round-trip)", () => {
     expect(isChecklistBlock(clBlock!)).toBe(true);
     expect(clBlock!.items).toHaveLength(3);
     expect(clBlock!.title).toBe("Evening prep");
+  }, 30_000);
+
+  it("persists a checklist move and deletion without changing the remaining items", async () => {
+    const args = { trip_key: tripKey!, checklist: "Evening prep", day: "day 2" };
+    const readItems = async () =>
+      (await ctx.rest.getTrip(args.trip_key)).itinerary.sections
+        .flatMap((s) => s.blocks)
+        .filter(isChecklistBlock)
+        .find((b) => b.title === args.checklist)!.items;
+    const [first, second, third] = await readItems();
+    expect(
+      (await reorderChecklistItems(ctx, { ...args, item: "pack jacket", position: 1 })).isError,
+    ).toBeFalsy();
+    expect(await readItems()).toEqual([third, first, second]);
+    expect(
+      (await removeChecklistItem(ctx, { ...args, item: "book restaurant" })).isError,
+    ).toBeFalsy();
+    expect(await readItems()).toEqual([third, second]);
   }, 30_000);
 
   it("remove_place removes the castle", async () => {

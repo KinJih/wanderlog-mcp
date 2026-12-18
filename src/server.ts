@@ -4,7 +4,41 @@
 // Booking editor registration adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AppContext } from "./context.js";
+import {
+  setSectionStyle,
+  setSectionStyleDescription,
+  setSectionStyleInputSchema,
+} from "./tools/set-section-style.js";
+import {
+  addPayment,
+  addPaymentDescription,
+  addPaymentInputSchema,
+  removePayment,
+  removePaymentDescription,
+  removePaymentInputSchema,
+  setSimplifyDebt,
+  setSimplifyDebtDescription,
+  setSimplifyDebtInputSchema,
+} from "./tools/payments.js";
 import { VERSION } from "./version.js";
+import {
+  setTravelMode,
+  setTravelModeDescription,
+  setTravelModeInputSchema,
+} from "./tools/set-travel-mode.js";
+import {
+  removeChecklistItem,
+  removeChecklistItemDescription,
+  removeChecklistItemInputSchema,
+  reorderChecklistItems,
+  reorderChecklistItemsDescription,
+  reorderChecklistItemsInputSchema,
+} from "./tools/checklist-items.js";
+import {
+  listMembers,
+  listMembersDescription,
+  listMembersInputSchema,
+} from "./tools/list-members.js";
 import {
   addChecklist,
   addChecklistDescription,
@@ -158,6 +192,9 @@ import {
   updateTransit,
   updateTransitDescription,
   updateTransitInputSchema,
+  updateCarRental,
+  updateCarRentalDescription,
+  updateCarRentalInputSchema,
 } from "./tools/update-transit.js";
 import {
   addCarRental,
@@ -335,6 +372,19 @@ export function buildServer(ctx: AppContext): McpServer {
   );
 
   server.registerTool(
+    "wanderlog_set_travel_mode",
+    {
+      title: "Set the travel mode to a stop",
+      description: setTravelModeDescription,
+      inputSchema: setTravelModeInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    requireAuth(ctx, async (args) =>
+      setTravelMode(ctx, args as Parameters<typeof setTravelMode>[1]),
+    ),
+  );
+
+  server.registerTool(
     "wanderlog_get_travel_times",
     {
       title: "Get itinerary travel times and distances",
@@ -366,6 +416,87 @@ export function buildServer(ctx: AppContext): McpServer {
       annotations: { destructiveHint: true },
     },
     requireAuth(ctx, async (args) => restoreTrip(ctx, args as Parameters<typeof restoreTrip>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_set_section_style",
+    {
+      title: "Set section markers",
+      description: setSectionStyleDescription,
+      inputSchema: setSectionStyleInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    requireAuth(ctx, async (args) =>
+      setSectionStyle(ctx, args as Parameters<typeof setSectionStyle>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_add_payment",
+    {
+      title: "Record a repayment",
+      description: addPaymentDescription,
+      inputSchema: addPaymentInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+    },
+    requireAuth(ctx, async (args) => addPayment(ctx, args as Parameters<typeof addPayment>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_remove_payment",
+    {
+      title: "Remove a repayment",
+      description: removePaymentDescription,
+      inputSchema: removePaymentInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+    },
+    requireAuth(ctx, async (args) =>
+      removePayment(ctx, args as Parameters<typeof removePayment>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_set_simplify_debt",
+    {
+      title: "Set debt simplification",
+      description: setSimplifyDebtDescription,
+      inputSchema: setSimplifyDebtInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    requireAuth(ctx, async (args) =>
+      setSimplifyDebt(ctx, args as Parameters<typeof setSimplifyDebt>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_list_members",
+    {
+      title: "List registered trip members",
+      description: listMembersDescription,
+      inputSchema: listMembersInputSchema,
+      annotations: { readOnlyHint: true, destructiveHint: false },
+    },
+    requireAuth(ctx, async (args) => listMembers(ctx, args as Parameters<typeof listMembers>[1])),
   );
 
   server.registerTool(
@@ -638,6 +769,32 @@ export function buildServer(ctx: AppContext): McpServer {
   );
 
   server.registerTool(
+    "wanderlog_remove_checklist_item",
+    {
+      title: "Remove one checklist item",
+      description: removeChecklistItemDescription,
+      inputSchema: removeChecklistItemInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+    },
+    requireAuth(ctx, async (args) =>
+      removeChecklistItem(ctx, args as Parameters<typeof removeChecklistItem>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_reorder_checklist_items",
+    {
+      title: "Move an item within a checklist",
+      description: reorderChecklistItemsDescription,
+      inputSchema: reorderChecklistItemsInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    requireAuth(ctx, async (args) =>
+      reorderChecklistItems(ctx, args as Parameters<typeof reorderChecklistItems>[1]),
+    ),
+  );
+
+  server.registerTool(
     "wanderlog_remove_checklist",
     {
       title: "Remove an entire checklist from a Wanderlog trip",
@@ -867,6 +1024,19 @@ export function buildServer(ctx: AppContext): McpServer {
       inputSchema: addCarRentalInputSchema,
     },
     requireAuth(ctx, async (args) => addCarRental(ctx, args as Parameters<typeof addCarRental>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_update_car_rental",
+    {
+      title: "Update a rental car in the itinerary",
+      description: updateCarRentalDescription,
+      inputSchema: updateCarRentalInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    requireAuth(ctx, async (args) =>
+      updateCarRental(ctx, args as Parameters<typeof updateCarRental>[1]),
+    ),
   );
 
   server.registerTool(

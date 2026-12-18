@@ -10,6 +10,10 @@ export type DeltaOp = {
 
 type Attributes = Record<string, unknown>;
 
+export function collapseWhitespace(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
 /** Formats Quill keeps on a line's trailing newline rather than on its text. */
 export const LINE_FORMATS = ["list", "indent"] as const;
 

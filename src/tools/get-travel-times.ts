@@ -19,7 +19,7 @@ const MAX_SKIPPED = 10;
 const MAX_OUTPUT = 8000;
 const MAX_LEGS = 15;
 const LOOKUP_SPACING_MS = 400;
-const modeSchema = z.enum(["driving", "walking", "transit"]);
+export const modeSchema = z.enum(["driving", "walking", "transit"]);
 const savedMode = modeSchema.catch("driving");
 
 export const getTravelTimesInputSchema = {

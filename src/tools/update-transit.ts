@@ -3,10 +3,10 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import { resolveBookingRef } from "../resolvers/booking-ref.js";
-import { isTransitBlock, type TransitEndpoint } from "../types.js";
+import { isRentalCarBlock, isTransitBlock, type Block, type TransitEndpoint } from "../types.js";
 import {
   changedFields,
-  findBookingBlocksById,
+  findBlocksById,
   findBookingWriteTarget,
   patchObject,
   requireBookingBlockId,
@@ -58,22 +58,26 @@ function storedSchedule(endpoint: TransitEndpoint | null | undefined): Schedule 
 }
 
 function errorResult(err: unknown): ToolResult {
-  const msg =
-    err instanceof WanderlogError
-      ? err.toUserMessage()
-      : `Unexpected error: ${(err as Error).message}`;
+  const msg = err instanceof WanderlogError ? err.toUserMessage() : `Could not update the booking.`;
   return { content: [{ type: "text", text: msg }], isError: true };
 }
 
-function validateSchedule(depart: Schedule, arrive: Schedule, allowReversal = false): void {
+function validateSchedule(
+  depart: Schedule,
+  arrive: Schedule,
+  allowReversal = false,
+  rental = false,
+): void {
+  const start = rental ? "pickup" : "depart";
+  const end = rental ? "dropoff" : "arrive";
   if (!allowReversal && depart.date && depart.time && arrive.date && arrive.time) {
-    validateChronology("depart", depart.date, depart.time, "arrive", arrive.date, arrive.time);
+    validateChronology(start, depart.date, depart.time, end, arrive.date, arrive.time);
     return;
   }
 
   for (const [label, endpoint] of [
-    ["depart", depart],
-    ["arrive", arrive],
+    [start, depart],
+    [end, arrive],
   ] as const) {
     if (endpoint.date !== undefined && !isValidDate(endpoint.date)) {
       throw new WanderlogValidationError(
@@ -98,15 +102,79 @@ function validateSchedule(depart: Schedule, arrive: Schedule, allowReversal = fa
     }
   } else if (arrive.date < depart.date) {
     throw new WanderlogValidationError(
-      `arrive_date (${arrive.date}) must be on or after depart_date (${depart.date}).`,
+      `${end}_date (${arrive.date}) must be on or after ${start}_date (${depart.date}).`,
     );
   }
 }
 
-export async function updateTransit(ctx: AppContext, args: Args): Promise<ToolResult> {
+export const updateCarRentalInputSchema = {
+  trip_key: updateTransitInputSchema.trip_key,
+  rental: z
+    .string()
+    .trim()
+    .min(1)
+    .describe(
+      "Exact pickup or drop-off name, route (A -> B), #index among rental cars in the full trip, or id:<id>.",
+    ),
+  pickup_location: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe("New pickup location, resolved near the trip."),
+  dropoff_location: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe("New drop-off location, resolved near the trip."),
+  pickup_date: date.optional(),
+  pickup_time: time.optional(),
+  dropoff_date: date.optional(),
+  dropoff_time: time.optional(),
+  confirmation_number: updateTransitInputSchema.confirmation_number,
+};
+export const updateCarRentalDescription =
+  "Edit the pickup, drop-off or confirmation number of a rental car in the itinerary. Does not change the reservation with the rental company. Check resolved location names.";
+type RentalArgs = z.infer<z.ZodObject<typeof updateCarRentalInputSchema>>;
+
+export function updateCarRental(ctx: AppContext, args: RentalArgs) {
+  return updateLeg(ctx, "rentalCar", args.rental, {
+    trip_key: args.trip_key,
+    from: args.pickup_location,
+    to: args.dropoff_location,
+    depart_date: args.pickup_date,
+    depart_time: args.pickup_time,
+    arrive_date: args.dropoff_date,
+    arrive_time: args.dropoff_time,
+    confirmation_number: args.confirmation_number,
+  });
+}
+
+export function updateTransit(ctx: AppContext, args: Args) {
+  return updateLeg(ctx, "transit", args.transit, args);
+}
+
+type LegKind = "transit" | "rentalCar";
+
+// Share schedule validation and verification, but patch the original endpoint keys.
+function readLeg(block: Block, kind: LegKind) {
+  if (kind === "transit" && isTransitBlock(block)) return block;
+  if (kind === "rentalCar" && isRentalCarBlock(block))
+    return { ...block, depart: block.pickUp, arrive: block.dropOff, carrier: undefined };
+  return undefined;
+}
+
+async function updateLeg(
+  ctx: AppContext,
+  kind: LegKind,
+  ref: string,
+  args: Omit<Args, "transit">,
+): Promise<ToolResult> {
+  const rental = kind === "rentalCar";
+  const label = rental ? "Rental car" : "Transit booking";
   try {
-    const { trip_key, transit, from, to, carrier, confirmation_number, allow_local_time_reversal } =
-      args;
+    const { trip_key, from, to, carrier, confirmation_number, allow_local_time_reversal } = args;
     const { depart_date, depart_time, arrive_date, arrive_time } = args;
     const editsSchedule = [depart_date, depart_time, arrive_date, arrive_time].some(
       (value) => value !== undefined,
@@ -116,7 +184,9 @@ export async function updateTransit(ctx: AppContext, args: Args): Promise<ToolRe
       [from, to, carrier, confirmation_number].every((value) => value === undefined)
     ) {
       throw new WanderlogValidationError(
-        "Provide at least one edit field (carrier, from, to, depart_date, depart_time, arrive_date, arrive_time, or confirmation_number).",
+        rental
+          ? "Provide at least one pickup, drop-off or confirmation number edit."
+          : "Provide at least one edit field (carrier, from, to, depart_date, depart_time, arrive_date, arrive_time, or confirmation_number).",
       );
     }
 
@@ -125,7 +195,7 @@ export async function updateTransit(ctx: AppContext, args: Args): Promise<ToolRe
     let pinnedId: number | undefined;
     if (from !== undefined || to !== undefined) {
       const { snapshot, geos } = await ctx.tripCache.getEntry(trip_key);
-      pinnedId = requireBookingBlockId(resolveBookingRef(snapshot, transit, "transit").block.id);
+      pinnedId = requireBookingBlockId(resolveBookingRef(snapshot, ref, kind).block.id);
       findBookingWriteTarget(snapshot, pinnedId);
       [fromPlace, toPlace] = await Promise.all([
         from === undefined ? undefined : resolveEndpointPlace(ctx, snapshot, geos, from),
@@ -140,12 +210,12 @@ export async function updateTransit(ctx: AppContext, args: Args): Promise<ToolRe
 
     const text = await submitOp(ctx, trip_key, async (entry, submit) => {
       const blockId =
-        pinnedId ??
-        requireBookingBlockId(resolveBookingRef(entry.snapshot, transit, "transit").block.id);
+        pinnedId ?? requireBookingBlockId(resolveBookingRef(entry.snapshot, ref, kind).block.id);
       const target = findBookingWriteTarget(entry.snapshot, blockId);
-      if (!target || !isTransitBlock(target.block))
-        throw new WanderlogError("Transit booking moved or was removed", "stale_target");
-      const { sectionIndex, blockIndex, block } = target;
+      const block = target && readLeg(target.block, kind);
+      if (!target || !block)
+        throw new WanderlogError(`${label} moved or was removed`, "stale_target");
+      const { sectionIndex, blockIndex } = target;
 
       if (editsSchedule) {
         const storedDepart = storedSchedule(block.depart);
@@ -160,13 +230,14 @@ export async function updateTransit(ctx: AppContext, args: Args): Promise<ToolRe
             time: arrive_time ?? storedArrive.time,
           },
           allow_local_time_reversal,
+          rental,
         );
       }
 
       const base = ["itinerary", "sections", sectionIndex, "blocks", blockIndex];
       const ops = [
-        ...patchObject(base, "depart", block.depart, depart),
-        ...patchObject(base, "arrive", block.arrive, arrive),
+        ...patchObject(base, rental ? "pickUp" : "depart", block.depart, depart),
+        ...patchObject(base, rental ? "dropOff" : "arrive", block.arrive, arrive),
         ...changedFields(block, fields).map(([key, value]) =>
           setField([...base, key], block[key as keyof typeof fields], value),
         ),
@@ -178,19 +249,20 @@ export async function updateTransit(ctx: AppContext, args: Args): Promise<ToolRe
       let updated = block;
       if (ops.length > 0) {
         const snapshot = await submit(ops, { refreshOnVersionChange: true });
-        const [match, duplicate] = findBookingBlocksById(snapshot, blockId);
-        const current = duplicate ? undefined : match?.block;
-        if (editsSchedule && current && isTransitBlock(current)) {
+        const [match, duplicate] = findBlocksById(snapshot, blockId);
+        const current = !duplicate && match ? readLeg(match.block, kind) : undefined;
+        if (editsSchedule && current) {
           try {
             validateSchedule(
               storedSchedule(current.depart),
               storedSchedule(current.arrive),
               allow_local_time_reversal,
+              rental,
             );
           } catch (err) {
             if (!(err instanceof WanderlogValidationError)) throw err;
             throw new WanderlogError(
-              "The transit booking now has conflicting dates or times.",
+              `The ${label.toLowerCase()} now has conflicting dates or times.`,
               "conflicting_dates",
               err.message,
             );
@@ -198,22 +270,21 @@ export async function updateTransit(ctx: AppContext, args: Args): Promise<ToolRe
         }
         if (
           !current ||
-          !isTransitBlock(current) ||
           changedFields(current, fields).length > 0 ||
           changedFields(current.depart, depart).length > 0 ||
           changedFields(current.arrive, arrive).length > 0 ||
           (clearCode && "confirmationNumber" in current)
         ) {
           ctx.tripCache.invalidate(trip_key);
-          throw new WanderlogError("Transit booking write could not be verified", "stale_target");
+          throw new WanderlogError(`${label} write could not be verified`, "stale_target");
         }
         updated = current;
       }
 
       const route = `${updated.depart?.place?.name ?? "Unknown departure"} → ${updated.arrive?.place?.name ?? "Unknown arrival"}`;
       return ops.length > 0
-        ? `Updated ${updated.type} (${route}).`
-        : `That ${updated.type} (${route}) already has those details. No changes made.`;
+        ? `Updated ${rental ? "rental car" : updated.type} (${route}).`
+        : `That ${rental ? "rental car" : updated.type} (${route}) already has those details. No changes made.`;
     });
     return { content: [{ type: "text", text }] };
   } catch (err) {

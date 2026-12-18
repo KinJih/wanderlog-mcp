@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `wanderlog_set_section_style` edits marker colors and icons for lists and days.
+- `wanderlog_add_payment` and `wanderlog_remove_payment` record and remove repayments between registered members. Unfiltered expense lists show full payment timestamps to distinguish duplicates.
+- `wanderlog_set_simplify_debt` changes the trip's debt simplification setting.
+
+- `wanderlog_remove_checklist_item` and `wanderlog_reorder_checklist_items` remove and move individual checklist items by exact text.
+- `wanderlog_list_members` lists registered contributors and editors for expense splitting.
+- `wanderlog_set_travel_mode` saves or clears the travel mode for a destination on a given day. Detailed trip views include the saved mode.
+- `wanderlog_update_car_rental` edits pickup and drop-off locations, dates, times and the confirmation number in the itinerary.
+
+### Fixed
+
+- Section markers follow the names and day numbers in `wanderlog_list_sections`, including the default list and undated days. Repeated dates require a day number.
+- Repayment matching uses currency precision. Removal shows matching timestamps and supports read-only previews with `candidate_page`. Unrelated concurrent payments no longer cause a verification error.
+
+- Checklist item edits now match the whitespace shown in trip views and require a position for duplicate text.
+- Setting travel mode and reordering places now require clarification when a full name such as First Avenue and an ordinal would select different stops.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added

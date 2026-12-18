@@ -98,7 +98,11 @@ export function parseOrdinal(ref: string): ParsedOrdinal | null {
  * Diacritics are not normalized: "Senso-ji" will not match "Sensō-ji".
  * Whitespace is collapsed and trimmed before matching.
  */
-export function resolvePlaceRef(trip: TripPlan, ref: string): PlaceRefResult {
+export function resolvePlaceRef(
+  trip: TripPlan,
+  ref: string,
+  options: { checkOrdinalNames?: boolean } = {},
+): PlaceRefResult {
   const normalized = normalize(ref);
   if (!normalized) {
     return { kind: "none" };
@@ -115,12 +119,20 @@ export function resolvePlaceRef(trip: TripPlan, ref: string): PlaceRefResult {
   const candidates = resolveCandidates(trip, body);
 
   if (ordinal) {
-    if (candidates.length === 0) return { kind: "none" };
     const index = ordinal.position === "last" ? candidates.length - 1 : ordinal.position - 1;
-    if (index < 0 || index >= candidates.length) {
-      return { kind: "none" };
+    const selected = candidates[index];
+    // A name like "First Avenue" can also select the first stop containing "Avenue".
+    const matches = options.checkOrdinalNames ? matchPlaceName(trip, normalized, "exact") : [];
+    if (
+      selected &&
+      !matches.some(
+        (match) =>
+          match.sectionIndex === selected.sectionIndex && match.blockIndex === selected.blockIndex,
+      )
+    ) {
+      matches.push(selected);
     }
-    return { kind: "unique", match: candidates[index]! };
+    return finalize(matches);
   }
 
   return finalize(candidates);
