@@ -1,6 +1,12 @@
 import { expect, it, vi } from "vitest";
+import { annotatePlace } from "../../src/tools/annotate-place.ts";
+import { deltaPlainText } from "../../src/rich-text.ts";
 import { formatBlockLine } from "../../src/formatters/trip-summary.ts";
-import { removeChecklistItem, reorderChecklistItems } from "../../src/tools/checklist-items.ts";
+import {
+  editChecklistItem,
+  removeChecklistItem,
+  reorderChecklistItems,
+} from "../../src/tools/checklist-items.ts";
 import { getTravelTimes } from "../../src/tools/get-travel-times.ts";
 import { listMembers } from "../../src/tools/list-members.ts";
 import { reorderPlaces } from "../../src/tools/reorder-places.ts";
@@ -190,5 +196,64 @@ it("deduplicates registered members and excludes unrelated fields from the roste
   expect(result.content[0]!.text).toBe(
     "Registered trip members (2)\n- Alex Lee (alex1)\n- Alex Lee (alex2)",
   );
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it("replaces exactly one repeated item, retaining its check, ID and metadata", async () => {
+  const original = { ...packing.items[0]!, id: 57, custom: "keep" };
+  const { ctx, submit, entry } = setupList({ ...packing, items: [...packing.items, original] });
+  const edit = { ...itemArgs, new_text: "**Boarding** pass" };
+  expect((await editChecklistItem(ctx, edit)).isError).toBe(true);
+  expect((await editChecklistItem(ctx, { ...edit, item_position: 2 })).isError).toBe(true);
+  expect(submit).not.toHaveBeenCalled();
+  expect((await editChecklistItem(ctx, { ...edit, item_position: 3 })).isError).toBeFalsy();
+  const current = entry.snapshot.itinerary.sections[0]!.blocks[0] as ChecklistBlock;
+  expect(current.items.slice(0, 2)).toEqual(packing.items);
+  expect(current.items[2]).toMatchObject({ id: 57, checked: true, custom: "keep" });
+  expect(deltaPlainText(current.items[2]!.text)).toBe("Boarding pass\n");
+  expect(current.items[2]!.text!.ops![0]!.attributes).toMatchObject({ bold: true });
+});
+it("refuses blank replacements, and flags a concurrent change to the checkbox", async () => {
+  const { ctx, submit, refreshAfterSubmit } = setupList();
+  expect((await editChecklistItem(ctx, { ...itemArgs, new_text: "  " })).isError).toBe(true);
+  expect(submit).not.toHaveBeenCalled();
+  refreshAfterSubmit((t) => {
+    (t.itinerary.sections[0]!.blocks[0] as ChecklistBlock).items[0]!.checked = false;
+  });
+  expect((await editChecklistItem(ctx, { ...itemArgs, new_text: "Updated" })).isError).toBe(true);
+});
+const visit = { trip_key: "k", place: "Museum", duration_minutes: 90 };
+it("uses an existing start and only changes the departure clock", async () => {
+  const { ctx, entry, submit } = setupDay({ ...end, startTime: "10:05", endTime: "10:10" });
+  expect((await annotatePlace(ctx, visit)).isError).toBeFalsy();
+  expect(entry.snapshot.itinerary.sections[0]!.blocks[0]).toEqual({
+    ...end,
+    startTime: "10:05",
+    endTime: "11:35",
+  });
+  expect(submit.mock.calls[0]![0]).toHaveLength(1);
+});
+it("requires explicit consent to cross midnight", async () => {
+  const { ctx, entry, submit } = setupDay(end);
+  const request = { ...visit, start_time: "23:45" };
+  expect((await annotatePlace(ctx, request)).isError).toBe(true);
+  expect(submit).not.toHaveBeenCalled();
+  expect((await annotatePlace(ctx, { ...request, overnight: true })).isError).toBeFalsy();
+  expect(entry.snapshot.itinerary.sections[0]!.blocks[0]).toMatchObject({
+    startTime: "23:45",
+    endTime: "01:15",
+  });
+});
+it.each([
+  {},
+  { start_time: "10:00", end_time: "11:00" },
+  { start_time: "10:00", duration_minutes: 0 },
+  { start_time: "10:00", duration_minutes: 1.5 },
+  { start_time: "10:00", duration_minutes: 1440 },
+])("rejects invalid visit times %j without writing notes", async (change) => {
+  const { ctx, submit } = setupDay(end);
+  expect(
+    (await annotatePlace(ctx, { ...visit, note: "Should not be saved", ...change })).isError,
+  ).toBe(true);
   expect(submit).not.toHaveBeenCalled();
 });

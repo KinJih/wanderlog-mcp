@@ -393,3 +393,64 @@ describe("moveBlock reference and safety errors", () => {
     expect(fake.invalidations()).toBe(1);
   });
 });
+
+describe("standalone notes on another day", () => {
+  function twoDays() {
+    const trip = fixture();
+    const day = trip.itinerary.sections[1]!;
+    Object.assign(day.blocks[1]!, { attachments: [{ key: "keep" }], extra: { keep: true } });
+    trip.itinerary.sections.push({
+      ...day,
+      id: 21,
+      date: "2026-08-02",
+      blocks: [place(105, "Bravo Cafe")],
+    });
+    return trip;
+  }
+  const args = { trip_key: "trip", block: "note: Walk", target_day: "day 2" };
+  it.each([
+    [{}, 1],
+    [{ position: 1 }, 0],
+    [{ before: "Bravo Cafe" }, 0],
+    [{ after: "Bravo Cafe" }, 1],
+  ] as const)("moves intact with placement %j", async (placement, index) => {
+    const trip = twoDays();
+    const fake = makeFakeContext(trip);
+    const result = await moveBlock(fake.ctx, { ...args, ...placement });
+    expect(result.isError).toBeFalsy();
+    const block = trip.itinerary.sections[1]!.blocks[1]!;
+    expect(fake.submittedOps).toEqual([
+      [
+        { p: ["itinerary", "sections", 1, "blocks", 1], ld: block },
+        { p: ["itinerary", "sections", 2, "blocks", index], li: block },
+      ],
+    ]);
+    expect(fake.currentTrip().itinerary.sections[2]!.blocks[index]).toEqual(block);
+    expect(dayIds(fake.currentTrip())).not.toContain(block.id);
+  });
+  it("does not use the destination to guess which matching note should move", async () => {
+    const trip = twoDays();
+    trip.itinerary.sections[2]!.blocks.push({ ...trip.itinerary.sections[1]!.blocks[1]!, id: 106 });
+    const fake = makeFakeContext(trip);
+    expect((await moveBlock(fake.ctx, args)).isError).toBe(true);
+    expect(fake.submittedOps).toHaveLength(0);
+    expect((await moveBlock(fake.ctx, { ...args, source_day: "2026-08-01" })).isError).toBeFalsy();
+  });
+  it.each([
+    { position: 3 },
+    { block: "Alpha Museum" },
+    { target_day: "day 1" },
+    { source_day: "day 2" },
+    { before: "Alpha Museum" },
+    { before: "Bravo Cafe", position: 1 },
+  ])("rejects invalid cross-day request %j", async (change) => {
+    const fake = makeFakeContext(twoDays());
+    expect((await moveBlock(fake.ctx, { ...args, ...change })).isError).toBe(true);
+    expect(fake.submittedOps).toHaveLength(0);
+  });
+  it("invalidates unverifiable cross-day moves", async () => {
+    const fake = makeFakeContext(twoDays(), { applyLocally: false });
+    expect((await moveBlock(fake.ctx, args)).isError).toBe(true);
+    expect(fake.invalidations()).toBe(1);
+  });
+});

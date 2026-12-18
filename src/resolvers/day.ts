@@ -116,3 +116,21 @@ function outOfRange(trip: TripPlan, detail: string): WanderlogValidationError {
     ],
   });
 }
+
+export function resolveListedDay(trip: TripPlan, day: string) {
+  // list_sections numbers every dayPlan, even those without a date.
+  const days = trip.itinerary.sections.filter((s) => s.mode === "dayPlan");
+  const ordinal = /^(?:day\s*)?(\d+)$/i.exec(day);
+  if (ordinal) {
+    const target = days[Number(ordinal[1]) - 1];
+    if (!target)
+      throw new WanderlogValidationError("Choose a day number from wanderlog_list_sections.");
+    return target;
+  }
+  const target = resolveDay(trip, day);
+  if (days.filter((s) => s.date === target.date).length !== 1)
+    throw new WanderlogValidationError(
+      "Several days share this date. Specify a day number from wanderlog_list_sections.",
+    );
+  return target;
+}

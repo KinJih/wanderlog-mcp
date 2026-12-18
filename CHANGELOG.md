@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `wanderlog_edit_flight` now edits the flight code, airline, airport pins, confirmation number, travelers and notes alongside dates and times. Detailed trip views show flight notes.
+- `wanderlog_move_block` moves standalone notes between itinerary days while preserving their formatting and attachments.
+- `wanderlog_edit_checklist_item` replaces one item's text without changing its checked state.
+- `wanderlog_annotate_place` accepts `duration_minutes` to calculate the end time of a visit.
+
 - `wanderlog_set_section_style` edits marker colors and icons for lists and days.
 - `wanderlog_add_payment` and `wanderlog_remove_payment` record and remove repayments between registered members. Unfiltered expense lists show full payment timestamps to distinguish duplicates.
 - `wanderlog_set_simplify_debt` changes the trip's debt simplification setting.

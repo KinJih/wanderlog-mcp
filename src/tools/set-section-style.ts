@@ -2,8 +2,7 @@ import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogValidationError, WanderlogError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
-import { resolveDay } from "../resolvers/day.js";
-import type { TripPlan } from "../types.js";
+import { resolveListedDay } from "../resolvers/day.js";
 import { findPlacesToVisitSection, submitOp } from "./shared.js";
 
 export const setSectionStyleInputSchema = {
@@ -26,24 +25,6 @@ export const setSectionStyleDescription =
   "Set the map marker color, icon or both for one place list or itinerary day. Supply exactly one of section and day.";
 type Args = z.infer<z.ZodObject<typeof setSectionStyleInputSchema>>;
 
-function resolveMarkerDay(trip: TripPlan, day: string) {
-  // list_sections numbers every dayPlan, even those without a date.
-  const days = trip.itinerary.sections.filter((s) => s.mode === "dayPlan");
-  const ordinal = /^(?:day\s*)?(\d+)$/i.exec(day);
-  if (ordinal) {
-    const target = days[Number(ordinal[1]) - 1];
-    if (!target)
-      throw new WanderlogValidationError("Choose a day number from wanderlog_list_sections.");
-    return target;
-  }
-  const target = resolveDay(trip, day);
-  if (days.filter((s) => s.date === target.date).length !== 1)
-    throw new WanderlogValidationError(
-      "Several days share this date. Specify a day number from wanderlog_list_sections.",
-    );
-  return target;
-}
-
 export async function setSectionStyle(ctx: AppContext, args: Args) {
   try {
     const { trip_key, section, day, color, icon } = z
@@ -56,7 +37,7 @@ export async function setSectionStyle(ctx: AppContext, args: Args) {
       const sections = trip.itinerary.sections;
       const defaultIndex = findPlacesToVisitSection(trip)?.index;
       const matches = day
-        ? [resolveMarkerDay(trip, day)]
+        ? [resolveListedDay(trip, day)]
         : sections.filter((s, index) => {
             if (s.mode !== "placeList") return false;
             const heading =

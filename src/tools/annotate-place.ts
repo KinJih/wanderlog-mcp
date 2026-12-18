@@ -6,6 +6,7 @@ import type { Json0Op } from "../ot/apply.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
 import { deltaPlainText, markdownToDelta, NOTE_MARKDOWN_HINT } from "../rich-text.js";
 import { isPlaceBlock, type QuillDelta } from "../types.js";
+import { findBlocksById } from "./bookings-shared.js";
 import { extractDeltaText } from "./remove-note.js";
 import {
   appendedNotePlainText,
@@ -39,6 +40,15 @@ export const annotatePlaceInputSchema = {
     .describe(
       "Text to add to the end of the place's existing note, after a space. Start it with punctuation (e.g. \". Free.\") to attach it directly, such as to finish a note that lacks a full stop. The existing text and its formatting are left untouched; if the place has no note, this becomes the note. Inline Markdown (bold, italic, links) is supported. Cannot be combined with 'note'.",
     ),
+  duration_minutes: z
+    .number()
+    .int()
+    .min(1)
+    .max(1439)
+    .optional()
+    .describe(
+      "Visit length in minutes. Uses start_time or the existing start. Replaces the end time. Cannot be combined with end_time.",
+    ),
   overnight: z
     .boolean()
     .optional()
@@ -58,11 +68,11 @@ export const annotatePlaceInputSchema = {
 };
 
 export const annotatePlaceDescription = `
-Updates an existing place in a Wanderlog trip with an inline note, start/end time, or both.
+Updates a place’s inline note, start and end times, or visit duration.
 Use this to enrich places that were already added — set practical context, scheduled times,
 or both in one call. For a visit crossing midnight, set overnight: true.
 
-At least one of note, append_note, start_time, or end_time must be provided. Use append_note to
+At least one of note, append_note, start_time, end_time, or duration_minutes must be provided. Use append_note to
 add text to a note someone else wrote while keeping their words and formatting exactly.
 
 The place is resolved by natural-language reference (same syntax as wanderlog_remove_place).
@@ -77,6 +87,7 @@ type Args = {
   start_time?: string;
   end_time?: string;
   overnight?: boolean;
+  duration_minutes?: number;
 };
 
 export async function annotatePlace(
@@ -85,9 +96,21 @@ export async function annotatePlace(
 ): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
   try {
     validateTimeInputs(args.start_time, args.end_time, args.overnight);
-    if (!args.note && !args.append_note && !args.start_time && !args.end_time) {
+    if (
+      args.duration_minutes !== undefined &&
+      (args.end_time !== undefined ||
+        !annotatePlaceInputSchema.duration_minutes.safeParse(args.duration_minutes).success)
+    )
+      throw new WanderlogValidationError("Use duration_minutes from 1 to 1439 without end_time.");
+    if (
+      !args.note &&
+      !args.append_note &&
+      !args.start_time &&
+      !args.end_time &&
+      !args.duration_minutes
+    ) {
       throw new WanderlogValidationError(
-        "At least one of note, append_note, start_time, or end_time must be provided",
+        "At least one of note, append_note, start_time, end_time, or duration_minutes must be provided",
       );
     }
     if (args.note && args.append_note) {
@@ -150,16 +173,37 @@ export async function annotatePlace(
         });
       }
 
-      if (args.start_time || args.end_time) {
+      let endTime = args.end_time;
+      let startTime = args.start_time;
+      if (args.duration_minutes !== undefined) {
+        if (
+          !isPlaceBlock(target) ||
+          target.hotel ||
+          !Number.isSafeInteger(blockId) ||
+          findBlocksById(entry.snapshot, blockId).length !== 1
+        )
+          throw new WanderlogValidationError("Choose a unique place visit for duration_minutes.");
+        startTime ??= target.startTime ? formatTime(target.startTime) : undefined;
+        if (!startTime)
+          throw new WanderlogValidationError("Set start_time before specifying a visit duration.");
+        validateTimeInputs(startTime);
+        const total =
+          Number(startTime.slice(0, 2)) * 60 + Number(startTime.slice(3)) + args.duration_minutes;
+        endTime =
+          String(Math.floor(total / 60) % 24).padStart(2, "0") +
+          ":" +
+          String(total % 60).padStart(2, "0");
+      }
+      if (args.start_time || endTime) {
         const existing = target as { startTime?: string | null; endTime?: string | null };
         validateTimeInputs(
           args.start_time ?? (existing.startTime ? formatTime(existing.startTime) : undefined),
-          args.end_time ?? (existing.endTime ? formatTime(existing.endTime) : undefined),
+          endTime ?? (existing.endTime ? formatTime(existing.endTime) : undefined),
           args.overnight,
         );
         for (const [field, value] of [
           ["startTime", args.start_time],
-          ["endTime", args.end_time],
+          ["endTime", endTime],
         ] as const) {
           if (value === undefined) continue;
           const op: Json0Op = { p: [...blockPath, field], oi: value };
@@ -179,17 +223,22 @@ export async function annotatePlace(
       if (
         (expectedNote !== undefined && noteText !== expectedNote) ||
         (args.start_time && record.startTime !== args.start_time) ||
-        (args.end_time && record.endTime !== args.end_time)
+        (endTime && record.endTime !== endTime) ||
+        (args.duration_minutes !== undefined &&
+          (!isPlaceBlock(updated) ||
+            !updated.startTime ||
+            formatTime(updated.startTime) !== startTime ||
+            findBlocksById(entry.snapshot, blockId).length !== 1))
       ) {
         throw new WanderlogError("Updated place fields could not be verified", "stale_target");
       }
-      return { placeName, tripTitle: entry.snapshot.title };
+      return { placeName, tripTitle: entry.snapshot.title, startTime, endTime };
     });
     if ("response" in result && result.response) return result.response;
 
     const parts = [`Updated ${result.placeName} in "${result.tripTitle}".`];
-    if (args.start_time) {
-      parts.push(`Time: ${args.start_time}${args.end_time ? `–${args.end_time}` : ""}.`);
+    if (result.startTime) {
+      parts.push(`Time: ${result.startTime}${result.endTime ? `–${result.endTime}` : ""}.`);
     }
     const written = args.note ?? args.append_note;
     if (written) {

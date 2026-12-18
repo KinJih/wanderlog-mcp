@@ -94,11 +94,12 @@ and a ryokan in Shinjuku."
 | `wanderlog_add_car_rental`            | Add a rental car with pick-up/drop-off locations and times                                                      |
 | `wanderlog_update_car_rental`         | Edit rental pickup, drop-off or confirmation number in the itinerary                                            |
 | `wanderlog_add_flight`                | Add a flight (code, airline, airports, dates/times) to the Flights section                                      |
-| `wanderlog_edit_flight`               | Change a flight's departure/arrival date or time in place                                                       |
+| `wanderlog_edit_flight`               | Edit a flight’s code, airline, route, times, confirmation, travelers and notes                                  |
 | `wanderlog_get_block_json`            | Show every stored field of one block, with internal IDs removed                                                 |
 | `wanderlog_add_checklist`             | Add a pre-trip or per-day checklist                                                                             |
 | `wanderlog_set_checklist_item`        | Tick or untick a checklist item by its text                                                                     |
 | `wanderlog_add_checklist_item`        | Append unchecked items to an existing checklist                                                                 |
+| `wanderlog_edit_checklist_item`       | Replace one checklist item’s text while preserving its checked state                                            |
 | `wanderlog_remove_checklist_item`     | Delete a single checklist item by exact text, keeping the checklist                                             |
 | `wanderlog_reorder_checklist_items`   | Move a single item to a new 1-based position in the same checklist                                              |
 | `wanderlog_remove_checklist`          | Delete a whole checklist by exact title or `id:<blockId>`, optionally filtered by day                           |
@@ -108,9 +109,9 @@ and a ryokan in Shinjuku."
 | `wanderlog_list_expenses`             | List expenses with payers and splits, optionally filtered by description / date / amount / currency             |
 | `wanderlog_remove_expense`            | Remove a budget expense by description (with optional date / amount / currency filters)                         |
 | `wanderlog_edit_expense`              | Change a budget expense's description, amount, currency, category, date, payer or split                         |
-| `wanderlog_annotate_place`            | Update an existing place with a note (replace or append), start/end time, or both                               |
+| `wanderlog_annotate_place`            | Update a place’s inline note, start and end times, or visit duration                                            |
 | `wanderlog_remove_place`              | Remove a place by natural-language reference                                                                    |
-| `wanderlog_move_block`                | Move an existing place, reservation, or note within its current section                                         |
+| `wanderlog_move_block`                | Reorder places, reservations or notes within a section, or move a standalone note across days                   |
 | `wanderlog_move_place`                | Move one or many places to another list or itinerary day in one change, preserving metadata                     |
 | `wanderlog_reorder_places`            | Reorder places within one list or itinerary day using explicit 1-based positions                                |
 | `wanderlog_reorder_sections`          | Reorder custom lists using 1-based positions                                                                    |
@@ -126,6 +127,11 @@ and a ryokan in Shinjuku."
 | `wanderlog_remove_journal`            | Remove a journal stop by title (with an optional date filter)                                                   |
 
 ### Editing trip details
+
+- To change a flight, pass the current `flight: "XY123 DEN-SEA"` and only the changed fields to `wanderlog_edit_flight`. For example, use `new_flight: "XY456"` and `arrive_time: "14:30"`. Changing carriers requires `airline_name`. When changing airports, check the returned airport names. These edits affect the itinerary only.
+- To move a standalone note with `wanderlog_move_block`, pass `block: "note: Bring tickets"`, `source_day: "day 1"` and `target_day: "day 2"`. The note goes to the end of day 2 unless you specify `position`, `before` or `after`.
+- To rename an item with `wanderlog_edit_checklist_item`, pass `checklist: "Packing"`, `item: "Camera"` and `new_text: "Camera and battery"`. Use `item_position` to distinguish duplicates. The checked state stays the same.
+- To schedule a 90-minute visit, pass `place: "Museum"` and `duration_minutes: 90` to `wanderlog_annotate_place`. The tool calculates the end time from the existing start or a supplied `start_time`. Omit `end_time` and include `overnight: true` if the visit crosses midnight.
 
 - Use `wanderlog_list_members` to find usernames for expenses. The list covers registered contributors and editors available in the trip data.
 - For map markers, use the exact list name or day number from `wanderlog_list_sections`, such as `section: "Places to visit"` or `day: "day 2"`. Day numbers include undated days. An ISO date works if it identifies one day. Supply a hex `color` like `#17b978`, an `icon` (`map-marker`, `bed`, `airplane`, `subway`, or `car`), or both.

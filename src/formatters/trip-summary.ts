@@ -335,6 +335,8 @@ function formatFlightBlock(block: FlightBlock, format: ResponseFormat): string {
   ];
   if (block.confirmationNumber) parts.push(`conf. ${block.confirmationNumber}`);
   if (block.travelerNames?.length) parts.push(`pax: ${block.travelerNames.join(", ")}`);
+  const note = collapseWhitespace(deltaToMarkdown(block.text));
+  if (note) parts.push(note);
   return parts.join(" · ");
 }
 

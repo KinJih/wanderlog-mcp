@@ -49,7 +49,7 @@ several items match, a numbered list of previews (with each item's list/day, che
 current state) is returned and nothing is changed — call again with a longer substring or add the
 'checklist', 'day' or 'section' filter.
 
-Use wanderlog_add_checklist to create checklists and wanderlog_edit_note to change item text.
+Use wanderlog_add_checklist to create checklists and wanderlog_edit_checklist_item to change item text.
 `.trim();
 
 type Args = {
