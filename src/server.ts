@@ -3,6 +3,21 @@
 // Adapted from lgf2111/wanderlog-mcp commit 796ee53 (MIT).
 // Booking editor registration adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import {
+  removeBooking,
+  removeBookingInputSchema,
+  removeBookingDescription,
+} from "./tools/remove-booking.js";
+import { copyTrip, copyTripInputSchema, copyTripDescription } from "./tools/copy-trip.js";
+import {
+  copyBlock,
+  copyBlockInputSchema,
+  copyBlockDescription,
+  copyDay,
+  copyDayInputSchema,
+  copyDayDescription,
+} from "./tools/copy-itinerary.js";
+import type { ToolResult } from "./types.js";
 import type { AppContext } from "./context.js";
 import {
   setSectionStyle,
@@ -235,10 +250,7 @@ const AUTH_ERROR_RESPONSE = {
   isError: true,
 };
 
-type ToolHandler = (args: Record<string, unknown>) => Promise<{
-  content: { type: "text"; text: string }[];
-  isError?: boolean;
-}>;
+type ToolHandler = (args: Record<string, unknown>) => Promise<ToolResult>;
 
 const lazyAuthAttempts = new WeakMap<AppContext, Promise<boolean>>();
 
@@ -322,6 +334,11 @@ Example add_place call with all features:
 
 Places without notes and times are just pins on a map. Rich places make an itinerary useful.
 
+COPYING AND REMOVING:
+  Use wanderlog_copy_block for a place or note and wanderlog_copy_day for all stops on a day.
+  wanderlog_copy_trip makes a separate trip, which can include booking and expense data.
+  wanderlog_remove_booking only removes a record from the itinerary. Provider bookings stay active.
+
 JOURNALING (a trip's travelogue of places the user actually visited):
   wanderlog_list_journal / add_journal / edit_journal / remove_journal manage the journal.
   A journal stop is a place + date/time + a text entry (the user's notes about visiting it).
@@ -398,6 +415,52 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) =>
       getTravelTimes(ctx, args as Parameters<typeof getTravelTimes>[1]),
     ),
+  );
+
+  server.registerTool(
+    "wanderlog_remove_booking",
+    {
+      title: "Remove an itinerary booking",
+      description: removeBookingDescription,
+      inputSchema: removeBookingInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+    },
+    requireAuth(ctx, async (args) =>
+      removeBooking(ctx, args as Parameters<typeof removeBooking>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_copy_trip",
+    {
+      title: "Duplicate a Wanderlog trip",
+      description: copyTripDescription,
+      inputSchema: copyTripInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    requireAuth(ctx, async (args) => copyTrip(ctx, args as Parameters<typeof copyTrip>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_copy_block",
+    {
+      title: "Copy a place or note",
+      description: copyBlockDescription,
+      inputSchema: copyBlockInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    requireAuth(ctx, async (args) => copyBlock(ctx, args as Parameters<typeof copyBlock>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_copy_day",
+    {
+      title: "Copy a day’s itinerary",
+      description: copyDayDescription,
+      inputSchema: copyDayInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    requireAuth(ctx, async (args) => copyDay(ctx, args as Parameters<typeof copyDay>[1])),
   );
 
   server.registerTool(

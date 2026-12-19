@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `wanderlog_remove_booking` removes an itinerary record for a hotel, transit leg, rental car or flight while keeping expenses.
+- `wanderlog_copy_block` copies a place or note to a day or list. `wanderlog_copy_day` inserts a day's stops, notes and checklists together.
+- `wanderlog_copy_trip` creates a separate trip using Wanderlog's copy endpoint and optionally renames it. The copy and booking workflows draw on ajivatthamaka/wanderlog-mcp commit 5a43e2e (MIT).
+
 - `wanderlog_edit_flight` now edits the flight code, airline, airport pins, confirmation number, travelers and notes alongside dates and times. Detailed trip views show flight notes.
 - `wanderlog_move_block` moves standalone notes between itinerary days while preserving their formatting and attachments.
 - `wanderlog_edit_checklist_item` replaces one item's text without changing its checked state.

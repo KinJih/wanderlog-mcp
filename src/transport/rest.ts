@@ -391,6 +391,27 @@ export class RestClient {
     });
   }
 
+  // Copy endpoint documented by ajivatthamaka/wanderlog-mcp commit 5a43e2e (MIT).
+  async copyTrip(tripKey: string) {
+    const env = await this.request<Envelope<{ data?: { key: string; id: number; title: string } }>>(
+      "POST",
+      `/api/tripPlans/copy/${encodeURIComponent(tripKey)}`,
+      { body: {} },
+    );
+    if (
+      env.success !== true ||
+      !env.data?.key ||
+      env.data.key === tripKey ||
+      !Number.isSafeInteger(env.data.id)
+    ) {
+      throw new WanderlogError(
+        "Wanderlog did not confirm a separate copy. Check your trip list before retrying.",
+        "copy_unverified",
+      );
+    }
+    return env.data;
+  }
+
   async deleteTrip(tripKey: string): Promise<void> {
     await this.request<Envelope<{}>>("DELETE", `/api/tripPlans/${encodeURIComponent(tripKey)}`);
   }
