@@ -1,0 +1,175 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  getViewLink,
+  inviteCollaborator,
+  listCollaborators,
+  removeCollaborator,
+} from "../../src/tools/collaboration.ts";
+import { RestClient } from "../../src/transport/rest.ts";
+import { bookingTrip, mockBookingContext } from "./helpers/booking-fixtures.ts";
+
+const trip_key = "example";
+const owner = { id: 1, username: "owner" };
+const editor = { id: 2, username: "friend" };
+const invite = { trip_key, email: "friend@example.com", confirm: true as const };
+const remove = { trip_key, username: "@Friend", confirm: true as const };
+const config = {
+  baseUrl: "https://wanderlog.test",
+  wsBaseUrl: "wss://wanderlog.test",
+  cookieHeader: "",
+  userAgent: "test",
+};
+function setup(id = 1) {
+  const t = {
+    ...bookingTrip(),
+    userId: owner.id,
+    key: trip_key,
+    editKey: "edit",
+    suggestKey: "suggest",
+    editors: [owner, editor],
+    contributors: [owner, { id: 3, username: "former" }],
+  };
+  const fake = mockBookingContext(t);
+  const api = {
+    getTrip: vi.fn(async () => t),
+    listInvites: vi.fn<() => Promise<unknown[]>>(async () => []),
+    inviteEditor: vi.fn(async () => {}),
+    removeCollaborator: vi.fn(async () => {}),
+    createViewKey: vi.fn(async () => "view"),
+  };
+  Object.assign(fake.ctx.rest, api);
+  Object.assign(fake.ctx, { userId: id, config });
+  return { ...fake, api, t };
+}
+describe("collaboration permissions", () => {
+  it("keeps expense contributors separate from current editors", async () => {
+    const { ctx, api } = setup();
+    api.listInvites.mockResolvedValue([{ inviteeEmail: "One@example.com" }, { invitee: {} }]);
+    const text = (await listCollaborators(ctx, { trip_key })).content[0]!.text;
+    expect(text).toContain("@owner (owner, you)");
+    expect(text).toContain("@friend (editor)");
+    expect(text).not.toContain("former");
+    expect(text).toContain("one@example.com");
+    expect(text).toContain("unidentified recipient");
+  });
+  it.each([2, 3, 99])(
+    "restricts private invitation and permission operations for user %i",
+    async (id) => {
+      const { ctx, api } = setup(id);
+      const roster = await listCollaborators(ctx, { trip_key });
+      expect(!!roster.isError).toBe(id !== 2);
+      expect((await inviteCollaborator(ctx, invite)).isError).toBe(true);
+      expect((await getViewLink(ctx, { trip_key })).isError).toBe(true);
+      expect((await removeCollaborator(ctx, remove)).isError).toBe(true);
+      for (const fn of [
+        api.listInvites,
+        api.inviteEditor,
+        api.createViewKey,
+        api.removeCollaborator,
+      ])
+        expect(fn).not.toHaveBeenCalled();
+    },
+  );
+  it("rejects mismatched trips", async () => {
+    const { ctx, api, t } = setup();
+    t.key = "another";
+    expect((await inviteCollaborator(ctx, invite)).isError).toBe(true);
+    expect(api.inviteEditor).not.toHaveBeenCalled();
+  });
+  it("requires explicit confirmation before sending or removing", async () => {
+    const { ctx, api } = setup();
+    expect(
+      (await inviteCollaborator(ctx, { ...invite, confirm: undefined as never })).isError,
+    ).toBe(true);
+    expect(
+      (await removeCollaborator(ctx, { ...remove, confirm: undefined as never })).isError,
+    ).toBe(true);
+    expect(api.getTrip).not.toHaveBeenCalled();
+  });
+  it("rejects duplicate invitations regardless of case", async () => {
+    const { ctx, api } = setup();
+    api.listInvites.mockResolvedValue([{ email: " FRiend@example.com " }]);
+    expect((await inviteCollaborator(ctx, invite)).isError).toBe(true);
+    expect(api.inviteEditor).not.toHaveBeenCalled();
+  });
+  it("sends to one address on confirmation and never auto-retries a failed send", async () => {
+    const { ctx, api } = setup();
+    api.inviteEditor.mockRejectedValueOnce(new Error("private"));
+    const r = await inviteCollaborator(ctx, { ...invite, message: "Join" });
+    expect(r.isError).toBe(true);
+    expect(r.content[0]!.text).not.toContain("private");
+    expect(api.inviteEditor).toHaveBeenCalledTimes(1);
+    expect(api.inviteEditor).toHaveBeenCalledWith(trip_key, invite.email, "Join");
+  });
+  it.each(["owner", "former", "fri", "friend"])(
+    "rejects an owner, missing editor or ambiguous match %s",
+    async (username) => {
+      const { ctx, t, api } = setup();
+      t.editors.push({ id: 8, username: "FRIEND" });
+      expect((await removeCollaborator(ctx, { ...remove, username })).isError).toBe(true);
+      expect(api.removeCollaborator).not.toHaveBeenCalled();
+    },
+  );
+  it("checks the roster after removing exactly one editor and invalidates stale data", async () => {
+    const { ctx, api, t, cache } = setup();
+    api.getTrip.mockResolvedValueOnce(t).mockResolvedValueOnce({ ...t, editors: [owner] });
+    expect((await removeCollaborator(ctx, remove)).isError).toBeFalsy();
+    expect(api.removeCollaborator).toHaveBeenCalledWith(trip_key, editor.id);
+    expect(cache.invalidate).toHaveBeenCalledWith(trip_key);
+  });
+  it("reports an unverified removal when the editor remains", async () => {
+    const { ctx, cache } = setup();
+    expect((await removeCollaborator(ctx, remove)).isError).toBe(true);
+    expect(cache.invalidate).toHaveBeenCalledWith(trip_key);
+  });
+  it("hides notes and reservations by default, then honors explicit options", async () => {
+    const { ctx, api } = setup();
+    const result = await getViewLink(ctx, { trip_key });
+    expect(result.content[0]!.text).toContain("/view/view");
+    expect(api.createViewKey).toHaveBeenCalledWith(trip_key, false, false);
+    await getViewLink(ctx, { trip_key, show_notes: true, show_reservations: true });
+    expect(api.createViewKey).toHaveBeenLastCalledWith(trip_key, true, true);
+  });
+  it.each(["edit", "suggest", trip_key])(
+    "does not hand out elevated keys as read-only links (%s)",
+    async (key) => {
+      const { ctx, api } = setup();
+      api.createViewKey.mockResolvedValue(key);
+      expect((await getViewLink(ctx, { trip_key })).isError).toBe(true);
+    },
+  );
+});
+describe("collaboration API envelopes", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it("uses the intended requests and checks response data", async () => {
+    const fetch = vi.fn().mockImplementation(async () => Response.json({ success: true }));
+    vi.stubGlobal("fetch", fetch);
+    const rest = new RestClient(config);
+    await rest.inviteEditor("a/b", invite.email, "hello");
+    expect(fetch).toHaveBeenCalledWith(
+      config.baseUrl + "/api/tripPlans/a%2Fb/invite",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ invitees: [invite.email], message: "hello" }),
+      }),
+    );
+    await rest.removeCollaborator(trip_key, editor.id);
+    expect(fetch).toHaveBeenLastCalledWith(
+      config.baseUrl + "/api/tripPlans/example/collaborator",
+      expect.objectContaining({ method: "DELETE", body: '{"userId":2}' }),
+    );
+    await expect(rest.listInvites(trip_key)).rejects.toThrow();
+    await expect(rest.createViewKey(trip_key, false, false)).rejects.toThrow();
+    fetch.mockResolvedValueOnce(Response.json({ success: true, data: "view" }));
+    expect(await rest.createViewKey(trip_key, false, true)).toBe("view");
+    expect(fetch).toHaveBeenLastCalledWith(
+      config.baseUrl + "/api/tripPlans/example/shareKey",
+      expect.objectContaining({
+        method: "POST",
+        body: '{"permissions":{"showNotes":false,"showReservations":true}}',
+      }),
+    );
+    fetch.mockResolvedValueOnce(Response.json({ success: false }));
+    await expect(rest.inviteEditor(trip_key, invite.email, "")).rejects.toThrow();
+  });
+});

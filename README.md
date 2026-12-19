@@ -70,13 +70,19 @@ and a ryokan in Shinjuku."
 | `wanderlog_set_travel_mode`           | Save walking, driving or transit for travel to a day stop, or clear the override                                |
 | `wanderlog_get_travel_times`          | Get travel times and distances for a day or between two places in a trip                                        |
 | `wanderlog_get_trip`                  | View a full itinerary, or filter to a single day                                                                |
+| `wanderlog_list_collaborators`        | List current editors and show the owner pending invitations                                                     |
+| `wanderlog_invite_collaborator`       | Send one approved email invitation for edit access                                                              |
+| `wanderlog_remove_collaborator`       | Remove a confirmed editor by exact username                                                                     |
+| `wanderlog_get_view_link`             | Create or retrieve a read-only link with control over notes and reservations                                    |
+| `wanderlog_list_trip_media`           | List photo counts and attached files by itinerary block                                                         |
+| `wanderlog_update_trip_media`         | Reorder or remove media references, or add missing suggested place photos                                       |
 | `wanderlog_list_members`              | List registered contributors and editors by display name and username                                           |
 | `wanderlog_set_section_style`         | Set a place list or day's marker color and icon                                                                 |
 | `wanderlog_add_payment`               | Record a repayment between two registered members                                                               |
 | `wanderlog_remove_payment`            | Remove one matching repayment                                                                                   |
 | `wanderlog_set_simplify_debt`         | Enable or disable Wanderlog debt simplification                                                                 |
 | `wanderlog_list_sections`             | List a trip's lists, days and reservation sections with item counts                                             |
-| `wanderlog_get_trip_url`              | Get a shareable wanderlog.com link                                                                              |
+| `wanderlog_get_trip_url`              | Open a trip using an edit, view or suggestion link. Defaults to edit                                            |
 | `wanderlog_get_trip_forwarding_email` | Get a trip's `trip+<id>@wanderlog.com` import address                                                           |
 | `wanderlog_search_places`             | Find real-world places near a trip's destination                                                                |
 | `wanderlog_search_guides`             | List user-written travel guides for a destination, with fallback suggestions when none exist                    |
@@ -129,6 +135,28 @@ and a ryokan in Shinjuku."
 | `wanderlog_add_journal`               | Add a journal stop: a place + date/time + text entry                                                            |
 | `wanderlog_edit_journal`              | Edit a journal stop's title, text, or date/time (or the journal summary)                                        |
 | `wanderlog_remove_journal`            | Remove a journal stop by title (with an optional date filter)                                                   |
+
+### Sharing and managing access
+
+Use `wanderlog_list_collaborators` for current editors. The trip owner also sees pending invitations. `wanderlog_list_members` includes contributors for expense splitting and may include people who no longer edit the trip.
+
+- For a viewer, call `wanderlog_get_view_link` with `trip_key`. Both `show_notes` and `show_reservations` default to `false`. Only enable them when the user wants to share those details. Anyone with the link can view the chosen content. Creating a link does not send it, revoke earlier links or change an editor's role.
+- For an editor, confirm the recipient, then call `wanderlog_invite_collaborator` with `trip_key`, `email`, an optional `message` and `confirm: true`. This sends a real invitation. Check pending invitations before retrying an interrupted request.
+- To revoke edit access, confirm the exact username from the editor list and call `wanderlog_remove_collaborator` with `trip_key`, `username` and `confirm: true`. Existing links remain usable. The tools do not change a named user's role directly.
+
+The owner manages invitations, editor removal and view-link settings. Use `wanderlog_get_trip_url` for opening the trip yourself. Its default link grants edit access. Requests for an unavailable view or suggestion link fail without returning an edit link.
+
+### Photos and attachments
+
+Owners and editors can use `wanderlog_list_trip_media` with `trip_key` and an optional 1-based `page`. Each page covers up to ten itinerary blocks and shows a `media_ref`, photo count and numbered attachment names where available. Photo positions follow the order in Wanderlog. For `wanderlog_update_trip_media`, provide the trip key, the current reference and one of these operations.
+
+| Operation                                      | Parameters                                                               |
+| ---------------------------------------------- | ------------------------------------------------------------------------ |
+| Move the second photo to the front             | `kind: "photo"`, `action: "move"`, `position: 2`, `new_position: 1`      |
+| Detach the first file after confirmation       | `kind: "attachment"`, `action: "remove"`, `position: 1`, `confirm: true` |
+| Append missing suggested photos from Wanderlog | `kind: "photo"`, `action: "refresh"`                                     |
+
+Both photos and attachments support moving and removing. Refresh can bring back previously removed place photos. Listing again provides a fresh reference after a change. Removing a reference leaves the stored file alone. Local file uploads and journal media are outside these tools' scope.
 
 ### Copying itineraries and removing bookings
 

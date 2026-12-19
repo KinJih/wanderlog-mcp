@@ -18,10 +18,10 @@ Returns the wanderlog.com URL for a trip so the user can open it in a browser.
 
 Three link variants are available via the mode parameter:
   - edit    (default) — full-permission link for the owner
-  - view    — read-only link that's safe to share with anyone
+  - view    — read-only link for anyone who has it
   - suggest — suggest-mode link where collaborators can propose changes
 
-If you don't know which mode the user wants, default to edit.
+Use edit only to open your own plan. For sharing with viewers, use wanderlog_get_view_link.
 `.trim();
 
 type Args = {
@@ -30,9 +30,20 @@ type Args = {
 };
 
 export function pickKey(trip: TripPlan, mode: "edit" | "view" | "suggest"): string {
-  if (mode === "view") return trip.viewKey ?? trip.editKey ?? trip.key;
-  if (mode === "suggest") return trip.suggestKey ?? trip.editKey ?? trip.key;
-  return trip.editKey ?? trip.key;
+  if (mode === "edit") return trip.editKey ?? trip.key;
+  const key = mode === "view" ? trip.viewKey : trip.suggestKey;
+  if (
+    !key ||
+    !/^[a-zA-Z0-9_-]+$/.test(key) ||
+    key === trip.editKey ||
+    key === trip.key ||
+    (mode === "view" && key === trip.suggestKey)
+  )
+    throw new WanderlogError(
+      `No distinct ${mode} link is available. No edit link was returned.`,
+      "missing_share_key",
+    );
+  return key;
 }
 
 export function buildTripUrl(
@@ -54,7 +65,7 @@ export async function getTripUrl(
 
     const suffix =
       mode === "view"
-        ? "\n(Read-only link — safe to share.)"
+        ? "\n(Anyone with this link can view the trip.)"
         : mode === "suggest"
           ? "\n(Suggest-mode link — collaborators can propose changes.)"
           : "";

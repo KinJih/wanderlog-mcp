@@ -92,6 +92,12 @@ describe("custom-section MCP tool metadata", () => {
     });
     expect(byName.get("wanderlog_edit_flight")?.annotations?.openWorldHint).toBe(true);
     const selectors = {
+      list_collaborators: ["trip_key"],
+      invite_collaborator: ["trip_key", "email", "confirm"],
+      remove_collaborator: ["trip_key", "username", "confirm"],
+      get_view_link: ["trip_key"],
+      list_trip_media: ["trip_key"],
+      update_trip_media: ["trip_key", "media_ref", "kind", "action"],
       copy_block: ["trip_key", "block"],
       copy_day: ["trip_key", "source_day", "target_day"],
       copy_trip: ["trip_key"],
@@ -111,9 +117,14 @@ describe("custom-section MCP tool metadata", () => {
     for (const [name, required] of Object.entries(selectors)) {
       const tool = byName.get("wanderlog_" + name);
       expect(tool?.inputSchema.required).toEqual(required);
-      expect(tool?.annotations?.readOnlyHint).toBe(name === "list_members");
+      expect(tool?.annotations?.readOnlyHint).toBe(
+        ["list_members", "list_collaborators", "list_trip_media"].includes(name),
+      );
       expect(tool?.annotations?.destructiveHint).toBe(
         [
+          "remove_collaborator",
+          "update_trip_media",
+          "invite_collaborator",
           "remove_booking",
           "edit_flight",
           "edit_checklist_item",

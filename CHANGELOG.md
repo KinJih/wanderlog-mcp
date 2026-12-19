@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `wanderlog_list_collaborators`, `wanderlog_invite_collaborator` and `wanderlog_remove_collaborator` manage trip editors. `wanderlog_get_view_link` lets the owner choose whether to include notes and reservations. Collaboration endpoints adapted from ajivatthamaka/wanderlog-mcp commit 5a43e2e (MIT).
+- `wanderlog_list_trip_media` and `wanderlog_update_trip_media` list, reorder and detach itinerary media. Places can also refresh suggested photos without replacing existing photos.
+
 - `wanderlog_remove_booking` removes an itinerary record for a hotel, transit leg, rental car or flight while keeping expenses.
 - `wanderlog_copy_block` copies a place or note to a day or list. `wanderlog_copy_day` inserts a day's stops, notes and checklists together.
 - `wanderlog_copy_trip` creates a separate trip using Wanderlog's copy endpoint and optionally renames it. The copy and booking workflows draw on ajivatthamaka/wanderlog-mcp commit 5a43e2e (MIT).
@@ -18,6 +21,8 @@ All notable changes to this project are documented here. The format follows
 - `wanderlog_annotate_place` accepts `duration_minutes` to calculate the end time of a visit.
 
 ### Fixed
+
+- `wanderlog_get_trip_url` no longer falls back to the edit key when a view or suggestion link is unavailable.
 
 - Queued booking removals stop if an index now selects another record. Copy operations check destination changes, avoid IDs retained by expenses and validate trip copy responses.
 
