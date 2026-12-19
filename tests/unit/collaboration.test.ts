@@ -192,6 +192,33 @@ describe("collaboration permissions", () => {
 });
 describe("collaboration API envelopes", () => {
   afterEach(() => vi.unstubAllGlobals());
+  it("submits one typed email invite without a custom message and verifies the pending recipient", async () => {
+    const { ctx, t } = setup();
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ success: true, tripPlan: t }))
+      .mockResolvedValueOnce(Response.json({ success: true, data: [] }))
+      .mockResolvedValueOnce(Response.json({ success: true }))
+      .mockResolvedValueOnce(
+        Response.json({
+          success: true,
+          data: [{ invitee: { type: "email", email: invite.email } }],
+        }),
+      );
+    vi.stubGlobal("fetch", fetch);
+    ctx.rest = new RestClient(config);
+    const result = await inviteCollaborator(ctx, invite);
+    expect(result.isError).toBeFalsy();
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(fetch).toHaveBeenNthCalledWith(
+      3,
+      config.baseUrl + "/api/tripPlans/example/invite",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ invitees: [{ type: "email", email: invite.email }], message: "" }),
+      }),
+    );
+  });
   it("rejects unconfirmed trip identities before integration writes", async () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
@@ -216,7 +243,10 @@ describe("collaboration API envelopes", () => {
       config.baseUrl + "/api/tripPlans/a%2Fb/invite",
       expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ invitees: [invite.email], message: "hello" }),
+        body: JSON.stringify({
+          invitees: [{ type: "email", email: invite.email }],
+          message: "hello",
+        }),
       }),
     );
     await rest.removeCollaborator(trip_key, editor.id);

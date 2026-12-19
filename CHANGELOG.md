@@ -22,6 +22,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Editor invitations now send an email recipient object matching the Wanderlog web client. Earlier requests used plain strings and could return success without creating a pending invitation.
+
 - Editor invitations now require a matching pending recipient before reporting success. The tool does not retry an unverified send.
 
 - `wanderlog_get_trip_url` no longer falls back to the edit key when a view or suggestion link is unavailable or malformed.

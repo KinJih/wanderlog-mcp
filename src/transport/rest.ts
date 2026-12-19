@@ -426,7 +426,10 @@ export class RestClient {
     return data;
   }
   async inviteEditor(tripKey: string, email: string, message: string) {
-    await this.collaboration(tripKey, "POST", "invite", { invitees: [email], message });
+    await this.collaboration(tripKey, "POST", "invite", {
+      invitees: [{ type: "email", email }],
+      message,
+    });
   }
   async removeCollaborator(tripKey: string, userId: number) {
     await this.collaboration(tripKey, "DELETE", "collaborator", { userId });
