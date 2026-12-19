@@ -143,6 +143,16 @@ describe("collaboration permissions", () => {
       expect(api.inviteEditor).toHaveBeenCalledTimes(1);
     },
   );
+  it("reports a new ID-only invitation without inferring a recipient or retrying", async () => {
+    const { ctx, api } = setup();
+    api.listInvites.mockResolvedValueOnce([]).mockResolvedValue([{ id: 42 }]);
+    const result = await inviteCollaborator(ctx, invite);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain("count increased");
+    expect(result.content[0]!.text).toContain("Do not resend");
+    expect((await inviteCollaborator(ctx, invite)).isError).toBe(true);
+    expect(api.inviteEditor).toHaveBeenCalledTimes(1);
+  });
   it("sends to one address on confirmation and never auto-retries a failed send", async () => {
     const { ctx, api } = setup();
     api.inviteEditor.mockRejectedValueOnce(new Error("private"));

@@ -143,6 +143,10 @@ export async function inviteCollaborator(
         return success(
           "Edit invitation is pending for this recipient. Email delivery is unverified.",
         );
+      if (saved.length > pending.length && saved.some((item) => !inviteEmail(item)))
+        return fail(
+          "The pending invitation count increased, but Wanderlog omitted recipient details. Recipient and delivery are unverified. Do not resend. Check with the recipient first.",
+        );
     } catch {
       // A transport failure can also occur after the invitation has been submitted.
     }
