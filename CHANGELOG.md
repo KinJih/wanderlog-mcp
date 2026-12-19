@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-19
+
 ### Added
 
 - `wanderlog_set_section_style` edits marker colors and icons for lists and days.
@@ -150,7 +152,8 @@ Upstream bumped `package.json` to 0.3.2 but never tagged it. Highlights of upstr
 - MCP server instructions injected at startup so Claude builds complete itineraries automatically.
 - Startup auth probe — catches expired cookies immediately instead of failing mid-conversation.
 
-[Unreleased]: https://github.com/KinJih/wanderlog-mcp/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/KinJih/wanderlog-mcp/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/KinJih/wanderlog-mcp/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/KinJih/wanderlog-mcp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/KinJih/wanderlog-mcp/releases/tag/v0.4.0
 [0.3.2]: https://github.com/shaikhspeare/wanderlog-mcp/releases
