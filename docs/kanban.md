@@ -1,8 +1,8 @@
 # Wanderlog MCP 開發計畫與交接
 
-以 v0.5.0 為基準。優先補齊 Wanderlog 免費版功能，維持現有工具與參數相容。暫緩官方 Pro 路線最佳化、需訂閱的匯出與其他無法驗證的付費功能。Google Maps 匯出待確認免費版權限。無自建 AI 服務計畫。
+以 v0.6.0 為基準。優先補齊 Wanderlog 免費版功能，維持現有工具與參數相容。暫緩官方 Pro 路線最佳化、需訂閱的匯出與其他無法驗證的付費功能。Google Maps 匯出待確認免費版權限。無自建 AI 服務計畫。
 
-## ✅ v0.6.0 基本操作（PR #29 已合併至 main，尚未發布）
+## ✅ v0.6.0 基本操作（PR #29、#30 已合併，已發布 v0.6.0）
 
 ### ✅ 第一批（真實 API 驗證完成）
 
@@ -14,7 +14,7 @@
 
 #### 交接給下一個 session
 
-- 第一批已從先前討論恢復並整合。README、CHANGELOG、MCP 註冊和測試已同步。版本維持 0.5.0，尚未發布。
+- 第一批已從先前討論恢復並整合。README、CHANGELOG、MCP 註冊和測試已同步。發布版本為 0.6.0。
 - [x] 已修正第一批審查的兩個誤選問題。清單比對統一空白，交通方式與景點排序遇到全名和序數指向不同景點時會先要求釐清。
 - 已通過 format:check、lint（0 錯誤、49 警告）、typecheck、build、68 個檔案共 1,155 項單元測試。
 - [x] 在 b9b65ae 核對 MCP Development Test 身分與 REST、WebSocket 連線。mutations.test.ts 和 transit-mutations.test.ts 共 24 項實測通過，涵蓋五項工具，已確認無本次建立的旅行殘留。
