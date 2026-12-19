@@ -4,6 +4,14 @@ import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
 import type { TripPlan } from "../../src/types.ts";
 
 describe("pickKey", () => {
+  it.each(["view", "suggest"] as const)("rejects malformed or overlapping %s keys", (mode) => {
+    expect(() => pickKey({ ...queenstownTrip, viewKey: "same", suggestKey: "same" }, mode)).toThrow(
+      "No distinct",
+    );
+    expect(() =>
+      pickKey({ ...queenstownTrip, [mode + "Key"]: [queenstownTrip.editKey] }, mode),
+    ).toThrow("No distinct");
+  });
   it("edit mode returns editKey", () => {
     expect(pickKey(queenstownTrip, "edit")).toBe("vzyrsyhgxvonvxcz");
   });
@@ -16,17 +24,23 @@ describe("pickKey", () => {
     expect(pickKey(queenstownTrip, "suggest")).toBe("zztknrxgjxrv");
   });
 
-  it("view mode falls back to editKey when viewKey is missing", () => {
+  it.each([queenstownTrip.editKey, queenstownTrip.suggestKey, " ", "invalid/path"])(
+    "refuses invalid or elevated viewer keys",
+    (viewKey) => {
+      expect(() => pickKey({ ...queenstownTrip, viewKey }, "view")).toThrow("No distinct");
+    },
+  );
+  it("view mode fails closed when viewKey is missing", () => {
     const trip: TripPlan = { ...queenstownTrip, viewKey: undefined };
-    expect(pickKey(trip, "view")).toBe("vzyrsyhgxvonvxcz");
+    expect(() => pickKey(trip, "view")).toThrow("No distinct");
   });
 
-  it("suggest mode falls back to editKey when suggestKey is missing", () => {
+  it("suggest mode fails closed when suggestKey is missing", () => {
     const trip: TripPlan = { ...queenstownTrip, suggestKey: undefined };
-    expect(pickKey(trip, "suggest")).toBe("vzyrsyhgxvonvxcz");
+    expect(() => pickKey(trip, "suggest")).toThrow("No distinct");
   });
 
-  it("falls back to trip.key when neither editKey nor mode-specific key exists", () => {
+  it("only edit mode falls back to the trip key", () => {
     const trip: TripPlan = {
       ...queenstownTrip,
       editKey: undefined,
@@ -34,7 +48,7 @@ describe("pickKey", () => {
       suggestKey: undefined,
     };
     expect(pickKey(trip, "edit")).toBe("vzyrsyhgxvonvxcz");
-    expect(pickKey(trip, "view")).toBe("vzyrsyhgxvonvxcz");
+    expect(() => pickKey(trip, "view")).toThrow("No distinct");
   });
 });
 

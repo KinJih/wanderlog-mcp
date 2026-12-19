@@ -18,6 +18,28 @@ import {
   copyDayDescription,
 } from "./tools/copy-itinerary.js";
 import type { ToolResult } from "./types.js";
+import {
+  listCollaborators,
+  listCollaboratorsInputSchema,
+  listCollaboratorsDescription,
+  inviteCollaborator,
+  inviteCollaboratorInputSchema,
+  inviteCollaboratorDescription,
+  removeCollaborator,
+  removeCollaboratorInputSchema,
+  removeCollaboratorDescription,
+  getViewLink,
+  getViewLinkInputSchema,
+  getViewLinkDescription,
+} from "./tools/collaboration.js";
+import {
+  listTripMedia,
+  listTripMediaInputSchema,
+  listTripMediaDescription,
+  updateTripMedia,
+  updateTripMediaInputSchema,
+  updateTripMediaDescription,
+} from "./tools/trip-media.js";
 import type { AppContext } from "./context.js";
 import {
   setSectionStyle,
@@ -334,6 +356,12 @@ Example add_place call with all features:
 
 Places without notes and times are just pins on a map. Rich places make an itinerary useful.
 
+SHARING AND MEDIA:
+  For viewing, use wanderlog_get_view_link and only include notes or reservations the user requested.
+  Never give an edit link to a viewer. Check wanderlog_list_collaborators for editor usernames.
+  Confirm the exact recipient before sending an invitation or removing an editor.
+  Use wanderlog_list_trip_media before updating any photo or attachment.
+
 COPYING AND REMOVING:
   Use wanderlog_copy_block for a place or note and wanderlog_copy_day for all stops on a day.
   wanderlog_copy_trip makes a separate trip, which can include booking and expense data.
@@ -414,6 +442,82 @@ export function buildServer(ctx: AppContext): McpServer {
     },
     requireAuth(ctx, async (args) =>
       getTravelTimes(ctx, args as Parameters<typeof getTravelTimes>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_list_collaborators",
+    {
+      title: "List editors and pending invitations",
+      description: listCollaboratorsDescription,
+      inputSchema: listCollaboratorsInputSchema,
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+    },
+    requireAuth(ctx, async (args) =>
+      listCollaborators(ctx, args as Parameters<typeof listCollaborators>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_invite_collaborator",
+    {
+      title: "Invite one trip editor",
+      description: inviteCollaboratorDescription,
+      inputSchema: inviteCollaboratorInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    },
+    requireAuth(ctx, async (args) =>
+      inviteCollaborator(ctx, args as Parameters<typeof inviteCollaborator>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_remove_collaborator",
+    {
+      title: "Remove a trip editor",
+      description: removeCollaboratorDescription,
+      inputSchema: removeCollaboratorInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    },
+    requireAuth(ctx, async (args) =>
+      removeCollaborator(ctx, args as Parameters<typeof removeCollaborator>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_get_view_link",
+    {
+      title: "Choose view link permissions",
+      description: getViewLinkDescription,
+      inputSchema: getViewLinkInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    },
+    requireAuth(ctx, async (args) => getViewLink(ctx, args as Parameters<typeof getViewLink>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_list_trip_media",
+    {
+      title: "List itinerary photos and attachments",
+      description: listTripMediaDescription,
+      inputSchema: listTripMediaInputSchema,
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+    },
+    requireAuth(ctx, async (args) =>
+      listTripMedia(ctx, args as Parameters<typeof listTripMedia>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_update_trip_media",
+    {
+      title: "Manage itinerary photos and attachments",
+      description: updateTripMediaDescription,
+      inputSchema: updateTripMediaInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    },
+    requireAuth(ctx, async (args) =>
+      updateTripMedia(ctx, args as Parameters<typeof updateTripMedia>[1]),
     ),
   );
 
