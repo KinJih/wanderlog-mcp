@@ -82,6 +82,7 @@ and a ryokan in Shinjuku."
 | `wanderlog_search_guides`             | List user-written travel guides for a destination, with fallback suggestions when none exist                    |
 | `wanderlog_get_guide`                 | Read the full content of a public Wanderlog guide (sections, places, notes)                                     |
 | `wanderlog_search_hotels`             | Search Wanderlog's hotel aggregator (airbnb/expedia/google/kayak) with per-vendor deal comparison               |
+| `wanderlog_copy_trip`                 | Create a separate Wanderlog trip with an optional new title                                                     |
 | `wanderlog_create_trip`               | Create a new trip with destination + date range                                                                 |
 | `wanderlog_add_place`                 | Add a place to a specific day or general list, appended or placed before/after a block or at a position         |
 | `wanderlog_add_note`                  | Add a note (transit tips, booking info, local advice), appended or placed before/after a block or at a position |
@@ -110,6 +111,9 @@ and a ryokan in Shinjuku."
 | `wanderlog_remove_expense`            | Remove a budget expense by description (with optional date / amount / currency filters)                         |
 | `wanderlog_edit_expense`              | Change a budget expense's description, amount, currency, category, date, payer or split                         |
 | `wanderlog_annotate_place`            | Update a place’s inline note, start and end times, or visit duration                                            |
+| `wanderlog_remove_booking`            | Remove one hotel, flight, transit or rental car record from an itinerary                                        |
+| `wanderlog_copy_block`                | Copy a place or standalone note to a day or list in the same trip                                               |
+| `wanderlog_copy_day`                  | Copy a day’s places, notes and checklists to another day without overwriting existing stops                     |
 | `wanderlog_remove_place`              | Remove a place by natural-language reference                                                                    |
 | `wanderlog_move_block`                | Reorder places, reservations or notes within a section, or move a standalone note across days                   |
 | `wanderlog_move_place`                | Move one or many places to another list or itinerary day in one change, preserving metadata                     |
@@ -125,6 +129,14 @@ and a ryokan in Shinjuku."
 | `wanderlog_add_journal`               | Add a journal stop: a place + date/time + text entry                                                            |
 | `wanderlog_edit_journal`              | Edit a journal stop's title, text, or date/time (or the journal summary)                                        |
 | `wanderlog_remove_journal`            | Remove a journal stop by title (with an optional date filter)                                                   |
+
+### Copying itineraries and removing bookings
+
+- For a single place or note, use `wanderlog_copy_block` with `block: "Museum"` or `block: "note: Bring tickets"`. Supply one destination, either `target_day: "day 3"` or `target_section: "Places to visit"`. Use `source_day` to narrow repeated names.
+- For a day, use `wanderlog_copy_day` with `source_day: "day 1"` and `target_day: "day 3"`. It inserts all places, notes and checklists together, keeping times and checked items. A booking or unsupported block stops the entire copy. The destination retains its date, heading, map style and existing blocks.
+- Both tools append by default. Use `position: 1` to insert at the beginning. Copies have new IDs. Neither operation duplicates expenses.
+- To duplicate an entire trip, use `wanderlog_copy_trip` with the source `trip_key` and an optional `title`. Wanderlog creates a new trip that can include sensitive booking and budget data. Check its visibility before sharing. If the operation is interrupted, check your trip list before retrying. If only the rename failed, use `wanderlog_rename_trip` with the new key.
+- For an itinerary booking, use `wanderlog_remove_booking` with `kind` set to `hotel`, `transit`, `rental_car` or `flight`. For example, pass `kind: "flight"` and `booking: "XY123 DEN-SEA"`. A hotel name, transit or rental route, or a 1-based `booking: "#2"` within that kind across the full trip also works. Always use the `#` prefix for an index. If numbering changes during a queued removal, read the itinerary again. Confirm the selection first. Related expenses remain in the budget. Contact the provider separately to cancel a reservation.
 
 ### Editing trip details
 

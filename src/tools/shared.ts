@@ -347,6 +347,7 @@ export function resolveListRef(
   }
 
   const wanted = canonicalWords(ref);
+  if (!wanted.length) return { kind: "none" };
   const scored = lists.map((list) => ({ ...list, words: canonicalWords(list.heading) }));
 
   const wantedKey = wanted.join(" ");

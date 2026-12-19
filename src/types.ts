@@ -582,3 +582,8 @@ export type HotelSearchResult = {
   available_filters: HotelAvailableFilters;
   offers: HotelOffer[];
 };
+
+export type ToolResult = {
+  content: { type: "text"; text: string }[];
+  isError?: boolean;
+};
