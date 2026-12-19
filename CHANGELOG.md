@@ -13,6 +13,12 @@ All notable changes to this project are documented here. The format follows
 - `wanderlog_edit_checklist_item` replaces one item's text without changing its checked state.
 - `wanderlog_annotate_place` accepts `duration_minutes` to calculate the end time of a visit.
 
+### Fixed
+
+- Flight edits reject known non-airport locations, matching endpoint pins and duplicate legs with differently formatted flight codes.
+- Checklist and place references use the day numbers from the section list. Ambiguous ordinal names and repeated dates require clarification.
+- Cross-day note moves now flag concurrent edits to the note and attempt to save a local recovery backup.
+
 ## [0.6.0] - 2026-12-19
 
 ### Added

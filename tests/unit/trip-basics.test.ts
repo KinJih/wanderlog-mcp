@@ -257,3 +257,48 @@ it.each([
   ).toBe(true);
   expect(submit).not.toHaveBeenCalled();
 });
+
+it.each(["First Avenue", "First Avenue on day 1"])(
+  "does not apply a duration to an ambiguous ordinal %s",
+  async (ref) => {
+    const { ctx, submit } = setupDay(
+      { ...start, place: place("Main Avenue") },
+      { ...end, place: place("First Avenue") },
+    );
+    expect(
+      (await annotatePlace(ctx, { ...visit, place: ref, start_time: "10:00" })).content[0]!.text,
+    ).toContain("Multiple");
+    expect(submit).not.toHaveBeenCalled();
+  },
+);
+it("does not time a hotel even when its booking object is missing", async () => {
+  const { ctx, submit, entry } = setupDay(end);
+  entry.snapshot.itinerary.sections[0]!.type = "hotels";
+  expect((await annotatePlace(ctx, { ...visit, start_time: "10:00" })).isError).toBe(true);
+  expect(submit).not.toHaveBeenCalled();
+});
+it("uses listed day numbers for items and durations and rejects repeated dates", async () => {
+  const { ctx, entry, submit } = setupDay(end);
+  const sections = entry.snapshot.itinerary.sections;
+  const day = sections[0]!;
+  day.blocks.push(structuredClone(packing));
+  sections.unshift({ ...day, id: 101, date: null, blocks: [] });
+  sections.push({
+    ...day,
+    id: 102,
+    blocks: [
+      { ...end, id: 103 },
+      { ...packing, id: 104 },
+    ],
+  });
+  const change = { ...itemArgs, new_text: "Changed", day: "2026-05-04" };
+  expect((await editChecklistItem(ctx, change)).isError).toBe(true);
+  expect(submit).not.toHaveBeenCalled();
+  expect((await editChecklistItem(ctx, { ...change, day: "day 2" })).isError).toBeFalsy();
+  expect(
+    (await annotatePlace(ctx, { ...visit, place: "Museum on day 2", start_time: "10:00" })).isError,
+  ).toBeFalsy();
+  const blocks = entry.snapshot.itinerary.sections[1]!.blocks;
+  expect(blocks[0]).toMatchObject({ endTime: "11:30" });
+  expect(deltaPlainText((blocks[1] as ChecklistBlock).items[0]!.text).trim()).toBe("Changed");
+});

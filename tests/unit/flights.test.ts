@@ -552,6 +552,36 @@ describe("full flight edits", () => {
     expect(text(result)).toContain("No airport found");
     expect(fake.submittedOps).toHaveLength(0);
   });
+  it.each(["lodging", "airport"])(
+    "rejects invalid airport details or a reused pin (%s)",
+    async (type) => {
+      const trip = fixture();
+      const leg = trip.itinerary.sections[0]!.blocks[0]! as FlightBlock;
+      leg.depart!.airport!.googlePlace = airportPlace("Denver", "Denver", "den");
+      const id = type === "airport" ? "den" : "hotel";
+      const fake = makeFakeContext(trip, {
+        predictions: { "ORD airport": [{ description: "Denver", place_id: id }] },
+        places: { [id]: { ...airportPlace("Denver", "Denver", id), types: [type] } },
+      });
+      const result = await editFlight(fake.ctx, { ...args, to_airport: "ORD" });
+      expect(text(result)).toMatch(/not an airport|different departure/);
+      expect(fake.submittedOps).toHaveLength(0);
+    },
+  );
+  it("normalizes imported flight numbers and airport codes for duplicate detection", async () => {
+    const other = flight(2, "den", "BOS", 45) as FlightBlock;
+    Object.assign(other.flightInfo!, { number: "0045" });
+    const fake = makeFakeContext(fixture([flight(1, "DEN", "SEA"), other]));
+    expect(text(await editFlight(fake.ctx, { ...args, new_flight: "XY45" }))).toContain(
+      "already in the trip",
+    );
+    expect(fake.submittedOps).toHaveLength(0);
+  });
+  it("does not switch to the opposite flight direction", () => {
+    const trip = fixture([flight(1, "DEN", "SEA")]);
+    expect(resolveFlightRef(trip, "XY123 from SEA").kind).toBe("none");
+    expect(resolveFlightRef(trip, "XY123 SEA-DEN").kind).toBe("none");
+  });
   it("distinguishes reversed routes and rejects duplicate legs", async () => {
     const fake = makeFakeContext(
       fixture([flight(1, "DEN", "SEA"), flight(2, "SEA", "DEN"), flight(3, "DEN", "BOS", 456)]),

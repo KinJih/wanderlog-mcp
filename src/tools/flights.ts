@@ -41,10 +41,14 @@ const AIRPORT_PLACE_TYPES = new Set([
 
 type ToolResult = { content: Array<{ type: "text"; text: string }>; isError?: boolean };
 
+function iata(code?: string) {
+  return code?.trim().toUpperCase();
+}
+
 function flightCode(block: FlightBlock): string {
   const airline = block.flightInfo?.airline?.iata ?? "";
   const number = block.flightInfo?.number != null ? `${block.flightInfo.number}` : "";
-  return `${airline}${number}`.replace(/\s+/g, "").toUpperCase();
+  return `${airline}${number.trim().replace(/^0+(?=\d)/, "")}`.replace(/\s+/g, "").toUpperCase();
 }
 
 function flightLabel(block: FlightBlock): string {
@@ -101,12 +105,15 @@ export function resolveFlightRef(trip: TripPlan, ref: string): PlaceRefResult {
       const airports = parsed.rest.toUpperCase().match(/\b[A-Z]{3}\b/g) ?? [];
       const byRoute = byCode.filter((m) => {
         const block = m.block as FlightBlock;
-        const route = [block.depart?.airport?.iata, block.arrive?.airport?.iata];
+        const route = [iata(block.depart?.airport?.iata), iata(block.arrive?.airport?.iata)];
+        if (airports.length === 1 && /^\s*(from|to)\s/i.test(parsed.rest)) {
+          return route[/^\s*from/i.test(parsed.rest) ? 0 : 1] === airports[0];
+        }
         if (airports.length === 2) return route[0] === airports[0] && route[1] === airports[1];
         return airports.every((code) => route.includes(code));
       });
       if (byRoute.length === 1) return { kind: "unique", match: byRoute[0]! };
-      return { kind: "ambiguous", candidates: byRoute.length > 0 ? byRoute : byCode };
+      return byRoute.length ? { kind: "ambiguous", candidates: byRoute } : { kind: "none" };
     }
   }
 
@@ -349,6 +356,10 @@ async function resolveAirport(
     );
   }
   const googlePlace = await ctx.rest.getPlaceDetails(prediction.place_id);
+  if (googlePlace.types?.length && !googlePlace.types.some((type) => AIRPORT_PLACE_TYPES.has(type)))
+    throw new WanderlogValidationError(
+      "The selected location is not an airport. Search by full airport name.",
+    );
   return { iata, name: googlePlace.name, cityName: cityOf(googlePlace), googlePlace };
 }
 
@@ -393,7 +404,7 @@ export async function addFlight(ctx: AppContext, args: AddFlightArgs): Promise<T
         const block = m.block as FlightBlock;
         return (
           flightCode(block) === parsed.code &&
-          block.depart?.airport?.iata === fromIata &&
+          iata(block.depart?.airport?.iata) === fromIata &&
           block.depart?.date === args.depart_date
         );
       });
@@ -483,7 +494,7 @@ type Airport = NonNullable<AirportEndpoint["airport"]>;
 function flightPatch(block: FlightBlock, args: EditFlightArgs, from?: Airport, to?: Airport) {
   const info = block.flightInfo;
   const code = args.new_flight ? parseFlightCode(args.new_flight) : undefined;
-  const carrierChanged = code && code.airline !== info?.airline?.iata?.toUpperCase();
+  const carrierChanged = code && code.airline !== iata(info?.airline?.iata);
   if (carrierChanged && !args.airline_name)
     throw new WanderlogValidationError("Supply airline_name when changing the carrier.");
   const airline = { ...info?.airline };
@@ -590,9 +601,14 @@ export async function editFlight(ctx: AppContext, input: EditFlightArgs): Promis
           },
           allow_local_time_reversal,
         );
-      const origin = from?.iata ?? block.depart?.airport?.iata;
-      const dest = to?.iata ?? block.arrive?.airport?.iata;
-      if ((from || to) && origin === dest)
+      const departure = from ?? block.depart?.airport;
+      const arrival = to ?? block.arrive?.airport;
+      const origin = iata(departure?.iata);
+      const pin = departure?.googlePlace?.place_id;
+      if (
+        (from || to) &&
+        (origin === iata(arrival?.iata) || (pin && pin === arrival?.googlePlace?.place_id))
+      )
         throw new WanderlogValidationError("Choose different departure and arrival airports.");
       const date = args.depart_date ?? block.depart?.date;
       const code = args.new_flight ? parseFlightCode(args.new_flight)!.code : flightCode(block);
@@ -606,7 +622,7 @@ export async function editFlight(ctx: AppContext, input: EditFlightArgs): Promis
           return (
             other.id !== id &&
             flightCode(other) === code &&
-            other.depart?.airport?.iata === origin &&
+            iata(other.depart?.airport?.iata) === origin &&
             other.depart?.date === date
           );
         })

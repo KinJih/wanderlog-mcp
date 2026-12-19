@@ -90,12 +90,14 @@ describe("custom-section MCP tool metadata", () => {
       candidate_page: { type: "integer" },
       paid_at: { type: "string" },
     });
+    expect(byName.get("wanderlog_edit_flight")?.annotations?.openWorldHint).toBe(true);
     const selectors = {
       list_members: ["trip_key"],
       set_section_style: ["trip_key"],
       add_payment: ["trip_key", "from", "to", "amount", "currency"],
       remove_payment: ["trip_key", "from", "to", "amount", "currency"],
       set_simplify_debt: ["trip_key", "enabled"],
+      edit_flight: ["trip_key", "flight"],
       edit_checklist_item: ["trip_key", "checklist", "item", "new_text"],
       remove_checklist_item: ["trip_key", "checklist", "item"],
       reorder_checklist_items: ["trip_key", "checklist", "item", "position"],
@@ -107,7 +109,9 @@ describe("custom-section MCP tool metadata", () => {
       expect(tool?.inputSchema.required).toEqual(required);
       expect(tool?.annotations?.readOnlyHint).toBe(name === "list_members");
       expect(tool?.annotations?.destructiveHint).toBe(
-        ["edit_checklist_item", "remove_checklist_item", "remove_payment"].includes(name),
+        ["edit_flight", "edit_checklist_item", "remove_checklist_item", "remove_payment"].includes(
+          name,
+        ),
       );
     }
   });

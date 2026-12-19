@@ -1089,9 +1089,9 @@ export function buildServer(ctx: AppContext): McpServer {
       inputSchema: editFlightInputSchema,
       annotations: {
         readOnlyHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         idempotentHint: true,
-        openWorldHint: false,
+        openWorldHint: true,
       },
     },
     requireAuth(ctx, async (args) => editFlight(ctx, args as Parameters<typeof editFlight>[1])),

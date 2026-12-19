@@ -118,7 +118,7 @@ export async function annotatePlace(
     }
 
     const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
-      const resolved = resolvePlaceRef(entry.snapshot, args.place);
+      const resolved = resolvePlaceRef(entry.snapshot, args.place, { checkOrdinalNames: true });
       if (resolved.kind === "none") {
         throw new WanderlogError(
           `No place matching "${args.place}" found in "${entry.snapshot.title}"`,
@@ -179,6 +179,7 @@ export async function annotatePlace(
         if (
           !isPlaceBlock(target) ||
           target.hotel ||
+          resolved.match.section.type === "hotels" ||
           !Number.isSafeInteger(blockId) ||
           findBlocksById(entry.snapshot, blockId).length !== 1
         )

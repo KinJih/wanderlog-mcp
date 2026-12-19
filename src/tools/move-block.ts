@@ -6,7 +6,8 @@ import type { Json0Op } from "../ot/apply.js";
 import type { PlaceRefMatch } from "../resolvers/place-ref.js";
 import { resolveListedDay } from "../resolvers/day.js";
 import { findBlocksById } from "./bookings-shared.js";
-import type { TripPlan } from "../types.js";
+import { saveBackup } from "./trip-backup.js";
+import type { NoteBlock, TripPlan } from "../types.js";
 import {
   NOTE_REF_HINT,
   blockLabel,
@@ -133,7 +134,28 @@ export async function moveBlock(
         return prepared.afterApply(entry.snapshot);
       }
 
-      await submit(prepared.ops);
+      // Cross-day moves reinsert a copy. A concurrent edit to the removed
+      // note can be lost even when the inserted copy matches perfectly.
+      const original = prepared.original;
+      await submit(prepared.ops, {
+        refreshOnVersionChange: true,
+        async onVersionChange(snapshot) {
+          if (!original) return;
+          const [note, duplicate] = findBlocksById(snapshot, original.id);
+          if (!duplicate && isDeepStrictEqual(note?.block, original)) return;
+          let recovery: string;
+          try {
+            const backup = await saveBackup(ctx, snapshot, entry.version);
+            recovery = `Concurrent changes saved in local itinerary backup ${backup.backup_id}.`;
+          } catch {
+            recovery = "The concurrent changes could not be backed up.";
+          }
+          throw new WanderlogError(
+            `The note changed during the move. It may have moved without those edits. ${recovery} Inspect the itinerary before retrying.`,
+            "write_saved_unverified",
+          );
+        },
+      });
       try {
         return prepared.afterApply(entry.snapshot);
       } catch (err) {
@@ -199,6 +221,7 @@ function buildDayMove(trip: TripPlan, args: Args, targetDay: string) {
   ];
   return {
     ops,
+    original: original as NoteBlock,
     afterApply: (snapshot: TripPlan): MoveOutcome => {
       const [moved, duplicate] = findBlocksById(snapshot, original.id);
       const day = moved && snapshot.itinerary.sections[moved.sectionIndex];
@@ -235,6 +258,7 @@ function buildMove(
   args: Args,
 ): {
   ops: Json0Op[];
+  original?: NoteBlock;
   afterApply: (snapshot: TripPlan) => MoveOutcome;
 } {
   if (args.target_day) return buildDayMove(trip, args, args.target_day);

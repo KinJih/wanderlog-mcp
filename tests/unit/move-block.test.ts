@@ -1,7 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { CacheEntry } from "../../src/cache/trip-cache.ts";
 import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
+import { saveBackup } from "../../src/tools/trip-backup.ts";
+vi.mock("../../src/tools/trip-backup.ts", () => ({
+  saveBackup: vi.fn(async () => ({ backup_id: "recovery" })),
+}));
 import { moveBlock, moveBlockInputSchema } from "../../src/tools/move-block.ts";
 import type { Block, TripPlan } from "../../src/types.ts";
 
@@ -80,7 +84,7 @@ function fixture(): TripPlan {
 
 function makeFakeContext(
   trip: TripPlan,
-  options: { applyLocally?: boolean } = {},
+  options: { applyLocally?: boolean; remote?: (trip: TripPlan) => void } = {},
 ): {
   ctx: AppContext;
   submittedOps: Json0Op[][];
@@ -99,13 +103,21 @@ function makeFakeContext(
     version: 1,
     async submit(ops: Json0Op[]) {
       submittedOps.push(ops);
+      if (options.remote) {
+        options.remote(entry.snapshot);
+        entry.version = ++this.version;
+      }
       this.version += 1;
     },
   };
   const ctx = {
     pool: { get: () => client },
     tripCache: {
-      getEntry: async () => entry,
+      getEntry: async () => {
+        if (options.remote && invalidationCount && submittedOps.length)
+          entry.snapshot = applyOp(entry.snapshot, submittedOps[0]!);
+        return entry;
+      },
       applyLocalOp: (_tripKey: string, ops: Json0Op[], version: number) => {
         if (options.applyLocally !== false) {
           entry.snapshot = applyOp(entry.snapshot, ops);
@@ -446,6 +458,37 @@ describe("standalone notes on another day", () => {
   ])("rejects invalid cross-day request %j", async (change) => {
     const fake = makeFakeContext(twoDays());
     expect((await moveBlock(fake.ctx, { ...args, ...change })).isError).toBe(true);
+    expect(fake.submittedOps).toHaveLength(0);
+  });
+  it("saves concurrent note edits and reports possible loss", async () => {
+    const fake = makeFakeContext(twoDays(), {
+      remote(t) {
+        Object.assign(t.itinerary.sections[1]!.blocks[1]!, {
+          text: { ops: [{ insert: "Updated" }] },
+        });
+      },
+    });
+    const result = await moveBlock(fake.ctx, args);
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain("recovery");
+    expect(saveBackup).toHaveBeenCalledWith(fake.ctx, expect.anything(), 2);
+  });
+  it("verifies a move after unrelated changes", async () => {
+    const fake = makeFakeContext(twoDays(), {
+      remote(t) {
+        t.title = "Changed";
+      },
+    });
+    expect((await moveBlock(fake.ctx, args)).isError).toBeFalsy();
+  });
+  it("filters anchors by day before limiting the candidate list", async () => {
+    const trip = twoDays();
+    trip.itinerary.sections[1]!.blocks.push(
+      ...Array.from({ length: 9 }, (_, i) => place(200 + i, "Cafe")),
+    );
+    trip.itinerary.sections[2]!.blocks.push(place(210, "Cafe"), place(211, "Cafe"));
+    const fake = makeFakeContext(trip);
+    expect((await moveBlock(fake.ctx, { ...args, before: "Cafe" })).isError).toBe(true);
     expect(fake.submittedOps).toHaveLength(0);
   });
   it("invalidates unverifiable cross-day moves", async () => {
