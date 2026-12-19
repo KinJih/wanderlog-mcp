@@ -70,7 +70,7 @@ and a ryokan in Shinjuku."
 | `wanderlog_set_travel_mode`           | Save walking, driving or transit for travel to a day stop, or clear the override                                |
 | `wanderlog_get_travel_times`          | Get travel times and distances for a day or between two places in a trip                                        |
 | `wanderlog_get_trip`                  | View a full itinerary, or filter to a single day                                                                |
-| `wanderlog_list_collaborators`        | List current editors and show the owner pending invitations                                                     |
+| `wanderlog_list_collaborators`        | List current editors and show the owner invitation records                                                      |
 | `wanderlog_invite_collaborator`       | Send one approved email invitation for edit access                                                              |
 | `wanderlog_remove_collaborator`       | Remove a confirmed editor by exact username                                                                     |
 | `wanderlog_get_view_link`             | Create or retrieve a read-only link with control over notes and reservations                                    |
@@ -138,10 +138,10 @@ and a ryokan in Shinjuku."
 
 ### Sharing and managing access
 
-Use `wanderlog_list_collaborators` for current editors. The trip owner also sees pending invitations. `wanderlog_list_members` includes contributors for expense splitting and may include people who no longer edit the trip.
+Use `wanderlog_list_collaborators` for current editors. The trip owner also sees invitation records. `wanderlog_list_members` includes contributors for expense splitting and may include people who no longer edit the trip.
 
 - For a viewer, call `wanderlog_get_view_link` with `trip_key`. Both `show_notes` and `show_reservations` default to `false`. Only enable them when the user wants to share those details. Anyone with the link can view the chosen content. Creating a link does not send it, revoke earlier links or change an editor's role.
-- For an editor, confirm the recipient, then call `wanderlog_invite_collaborator` with `trip_key`, `email`, an optional `message` and `confirm: true`. This requests a real invitation. The tool checks that the address appears in pending invitations. Wanderlog may return only an invitation ID. If the pending count increases without recipient details, check with the recipient before sending again. The tool cannot confirm delivery. If unverified, check the editor list, pending invitations and the recipient’s inbox before retrying. If a pending recipient cannot be identified, the tool stops before sending email. Review the invitations in Wanderlog.
+- For an editor, confirm the recipient, then call `wanderlog_invite_collaborator` with `trip_key`, `email`, an optional `message` and `confirm: true`. This requests a real invitation. Wanderlog can return just an invitation ID even after acceptance. The record alone cannot confirm delivery or acceptance. Check with the recipient before retrying. The tool blocks additional invitations when it cannot identify an existing recipient.
 - To revoke edit access, confirm the exact username from the editor list and call `wanderlog_remove_collaborator` with `trip_key`, `username` and `confirm: true`. Existing links remain usable. The tools do not change a named user's role directly.
 
 The owner manages invitations, editor removal and view-link settings. Use `wanderlog_get_trip_url` for opening the trip yourself. Its default link grants edit access. Requests for an unavailable view or suggestion link fail without returning an edit link.

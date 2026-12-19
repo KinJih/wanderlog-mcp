@@ -68,6 +68,14 @@ describe("collaboration permissions", () => {
     expect((await removeCollaborator(ctx, remove)).isError).toBe(true);
     expect(api.removeCollaborator).not.toHaveBeenCalled();
   });
+  it("does not infer acceptance status from an ID-only invitation alongside an editor", async () => {
+    const { ctx, api } = setup();
+    api.listInvites.mockResolvedValue([{ id: 42 }]);
+    const text = (await listCollaborators(ctx, { trip_key })).content[0]!.text;
+    expect(text).toContain("@friend (editor)");
+    expect(text).toContain("Invitation records (1) — acceptance status unknown");
+    expect(text).not.toMatch(/pending/i);
+  });
   it("keeps expense contributors separate from current editors", async () => {
     const { ctx, api } = setup();
     api.listInvites.mockResolvedValue([{ inviteeEmail: "One@example.com" }, { invitee: {} }]);
@@ -118,14 +126,14 @@ describe("collaboration permissions", () => {
     expect((await inviteCollaborator(ctx, invite)).isError).toBe(true);
     expect(api.inviteEditor).not.toHaveBeenCalled();
   });
-  it("confirms a matching pending recipient without claiming delivery", async () => {
+  it("confirms a matching invitation record without claiming delivery", async () => {
     const { ctx, api } = setup();
     api.listInvites
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ inviteeEmail: invite.email.toUpperCase() }]);
     const result = await inviteCollaborator(ctx, invite);
     expect(result.isError).toBeFalsy();
-    expect(result.content[0]!.text).toContain("pending");
+    expect(result.content[0]!.text).toContain("Invitation recorded");
     expect(result.content[0]!.text).toContain("delivery is unverified");
     expect(api.inviteEditor).toHaveBeenCalledTimes(1);
   });

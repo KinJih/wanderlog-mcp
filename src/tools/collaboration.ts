@@ -34,7 +34,7 @@ export const getViewLinkInputSchema = {
     .describe("Include bookings and confirmation details. Defaults to false."),
 };
 export const listCollaboratorsDescription =
-  "List the owner and current editors. The owner also sees pending invitations. Use wanderlog_list_members for expense participants.";
+  "List the owner and current editors. The owner also sees invitation records. Use wanderlog_list_members for expense participants.";
 export const inviteCollaboratorDescription =
   "Send one real email invitation to edit a trip you own. The recipient can edit after accepting. For view-only access use wanderlog_get_view_link.";
 export const removeCollaboratorDescription =
@@ -91,10 +91,10 @@ export async function listCollaborators(
         `- @${inline(p.username, 200)} (${p.id === t.userId ? "owner" : "editor"}${p.id === ctx.userId ? ", you" : ""})`,
       );
     if (t.userId === ctx.userId) {
-      const pending = await ctx.rest.listInvites(args.trip_key);
+      const invitations = await ctx.rest.listInvites(args.trip_key);
       lines.push(
-        `Pending invitations (${pending.length})`,
-        ...pending.map((p) => "- " + (inviteEmail(p) ?? "unidentified recipient")),
+        `Invitation records (${invitations.length}) — acceptance status unknown`,
+        ...invitations.map((p) => "- " + (inviteEmail(p) ?? "unidentified recipient")),
       );
     }
     return success(budgetText(lines.join("\n")));
@@ -127,31 +127,29 @@ export async function inviteCollaborator(
   if (!parsed.success) return fail("Confirm the recipient and provide one valid email address.");
   const { trip_key, email, message } = parsed.data;
   return ownerAction(ctx, trip_key, async () => {
-    const pending = await ctx.rest.listInvites(trip_key);
-    const recipients = pending.map(inviteEmail);
+    const invitations = await ctx.rest.listInvites(trip_key);
+    const recipients = invitations.map(inviteEmail);
     if (recipients.includes(email.toLowerCase()))
-      return fail("An invitation is already pending for this address. No email sent.");
+      return fail("An invitation record already exists for this address. No email sent.");
     if (recipients.includes(undefined))
       return fail(
-        "A pending invitation has an unknown recipient. Check invitations in Wanderlog. No email sent.",
+        "An invitation record has an unknown recipient. Check invitations in Wanderlog. No email sent.",
       );
-    // A successful POST may leave the pending list empty. Never repeat the write here.
+    // A successful POST may leave the invitation list empty. Never repeat the write here.
     try {
       await ctx.rest.inviteEditor(trip_key, email, message ?? "");
       const saved = await ctx.rest.listInvites(trip_key);
       if (saved.some((item) => inviteEmail(item) === email.toLowerCase()))
-        return success(
-          "Edit invitation is pending for this recipient. Email delivery is unverified.",
-        );
-      if (saved.length > pending.length && saved.some((item) => !inviteEmail(item)))
+        return success("Invitation recorded for this recipient. Email delivery is unverified.");
+      if (saved.length > invitations.length && saved.some((item) => !inviteEmail(item)))
         return fail(
-          "The pending invitation count increased, but Wanderlog omitted recipient details. Recipient and delivery are unverified. Do not resend. Check with the recipient first.",
+          "The invitation count increased, but Wanderlog omitted recipient details. Recipient and delivery are unverified. Do not resend. Check with the recipient first.",
         );
     } catch {
       // A transport failure can also occur after the invitation has been submitted.
     }
     return fail(
-      "Invitation unverified. Do not resend automatically. Check pending invitations, current editors and the recipient's inbox first.",
+      "Invitation unverified. Do not resend automatically. Check invitation records, current editors and the recipient's inbox first.",
     );
   });
 }
