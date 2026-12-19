@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createContext, type AppContext } from "../../src/context.ts";
 import { addNote } from "../../src/tools/add-note.ts";
 import { addPlace } from "../../src/tools/add-place.ts";
@@ -117,31 +117,45 @@ describe("Copies and booking removal in disposable private trips", () => {
   it("copies a trip including a booking and budget, renaming the copy only", async () => {
     const source = await read();
     const name = title();
-    const result = await copyTrip(ctx, { trip_key, title: name });
-    const key = /Key: (\w+)/.exec(result.content[0]!.text)?.[1];
-    if (!key || key === trip_key)
-      throw new Error(
-        "No distinct trip key returned. " +
-          (result.content[0]!.text.match(/\([a-z_]+\)/)?.[0] ??
-            "Check ownership or authentication."),
-      );
-    const saved = await ctx.rest.getTrip(key);
-    if (
-      saved.id === source.id ||
-      saved.userId !== ctx.userId ||
-      !(saved.title === name || saved.title.includes(source.title))
-    )
-      throw new Error("Copy identity mismatch.");
+    const request = vi.spyOn(ctx.rest, "copyTrip");
+    const cleanupCopy = async () => {
+      const response = request.mock.settledResults[0];
+      request.mockRestore();
+      if (response?.type === "fulfilled") {
+        const { key, id } = response.value;
+        const verify = () => ctx.rest.getTrip(key);
+        const saved = await verify().catch(verify);
+        if (
+          key === trip_key ||
+          saved.key !== key ||
+          saved.id !== id ||
+          id === source.id ||
+          saved.userId !== ctx.userId ||
+          !(saved.title === name || saved.title.includes(source.title))
+        )
+          throw new Error("Copy identity mismatch.");
+        ctx.tripCache.invalidate(key);
+        await ctx.rest.deleteTrip(key);
+      }
+    };
     try {
+      const result = await copyTrip(ctx, { trip_key, title: name });
+      const key = request.mock.settledResults[0];
+      if (key?.type !== "fulfilled")
+        throw new Error(
+          "No confirmed copy. " +
+            (result.content[0]!.text.match(/\([a-z_]+\)/)?.[0] ?? "Check the trip list."),
+        );
       check(result);
+      expect(result.content[0]!.text.includes("Key: " + key.value.key)).toBe(true);
+      const saved = await ctx.rest.getTrip(key.value.key);
       expect(saved.privacy).toBe("private");
       expect(saved.title).toBe(name);
       expect(blocks(saved).map((b) => b.type)).toEqual(blocks(source).map((b) => b.type));
       expect(saved.itinerary.budget?.expenses).toHaveLength(1);
       expect((await read()).title).toBe(source.title);
     } finally {
-      ctx.tripCache.invalidate(key);
-      await ctx.rest.deleteTrip(key);
+      await cleanupCopy();
     }
   }, 60000);
   it("removes only the selected booking of each kind and preserves the budget", async () => {

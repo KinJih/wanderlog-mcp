@@ -13,12 +13,13 @@ import {
 } from "../types.js";
 import {
   findBlockCandidates,
+  parseNoteRef,
   pickUniqueBlock,
   positionIndex,
   sectionLabel,
   NOTE_REF_HINT,
 } from "./block-ref.js";
-import { generateBlockId, submitOp } from "./shared.js";
+import { generateBlockId, submitOp, isSystemSection } from "./shared.js";
 import { resolveOrganizationTarget } from "./organization-shared.js";
 import { findBlocksById } from "./bookings-shared.js";
 
@@ -58,20 +59,26 @@ function day(trip: TripPlan, ref: string) {
     throw new WanderlogValidationError("Choose a normal itinerary day.");
   return section;
 }
+function destination(trip: TripPlan, args: DayArgs | BlockArgs) {
+  if (!("block" in args)) return day(trip, args.target_day);
+  if (!!args.target_day === !!args.target_section)
+    throw new WanderlogValidationError("Provide exactly one target_day or target_section.");
+  if (args.target_day) return day(trip, args.target_day);
+  const list = resolveOrganizationTarget(trip, { section: args.target_section }).section;
+  if (list.type !== "normal" || list.mode !== "placeList")
+    throw new WanderlogValidationError("Choose a normal place list.");
+  return list;
+}
 function plan(trip: TripPlan, args: DayArgs | BlockArgs): { blocks: Block[]; target: Section } {
+  const target = destination(trip, args);
   if (!("block" in args)) {
     const source = day(trip, args.source_day);
-    const target = day(trip, args.target_day);
+
     if (source === target) throw new WanderlogValidationError("Choose two different days.");
     if (!source.blocks.length)
       throw new WanderlogValidationError("The source day has no blocks to copy.");
     return { blocks: source.blocks, target };
   }
-  if (!!args.target_day === !!args.target_section)
-    throw new WanderlogValidationError("Provide exactly one target_day or target_section.");
-  const target = args.target_day
-    ? day(trip, args.target_day)
-    : resolveOrganizationTarget(trip, { section: args.target_section }).section;
   const source = args.source_day ? day(trip, args.source_day) : undefined;
   // Keep all day numbers stable while resolving ordinals within the chosen day.
   const scope = source
@@ -88,7 +95,8 @@ function plan(trip: TripPlan, args: DayArgs | BlockArgs): { blocks: Block[]; tar
   const matches = findBlockCandidates(scope, args.block);
   const match = pickUniqueBlock(trip, args.block, "source", matches);
   if (
-    match.section.type === "hotels" ||
+    isSystemSection(match.section) ||
+    (match.block.type === "note" && !parseNoteRef(args.block)) ||
     (!isPlaceBlock(match.block) && match.block.type !== "note")
   )
     throw new WanderlogValidationError("Choose a place or standalone note without a booking.");
@@ -97,6 +105,9 @@ function plan(trip: TripPlan, args: DayArgs | BlockArgs): { blocks: Block[]; tar
 
 function cloneBlocks(trip: TripPlan, source: Block[]) {
   const used = new Set<number>();
+  for (const expense of trip.itinerary.budget?.expenses ?? []) {
+    if (typeof expense.blockId === "number") used.add(expense.blockId);
+  }
   for (const section of trip.itinerary.sections) {
     used.add(section.id);
     for (const b of section.blocks) {
@@ -146,9 +157,17 @@ async function insertCopies(ctx: AppContext, args: DayArgs | BlockArgs) {
       li,
     }));
     const saved = await submit(ops, { refreshOnVersionChange: true });
+    let resolved: Section | undefined;
+    try {
+      resolved = destination(saved, args);
+    } catch {
+      // A newly ambiguous or removed destination is an unverified write.
+    }
     const [dest, other] = saved.itinerary.sections.filter((s) => s.id === target.id);
     if (
       !dest ||
+      resolved !== dest ||
+      dest.date !== target.date ||
       other ||
       copies.some(
         (block, i) =>

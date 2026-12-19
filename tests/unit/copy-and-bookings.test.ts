@@ -116,6 +116,50 @@ describe("copy itinerary blocks", () => {
       startTime: "17:00",
     });
   });
+  it("only resolves emoji list names exactly", async () => {
+    const trip = fixture();
+    trip.itinerary.sections[2]!.heading = "🎨";
+    const { ctx, submit } = mockBookingContext(trip);
+    const args = { trip_key, block: "Museum", target_section: "🍽️" };
+    expect((await copyBlock(ctx, args)).isError).toBe(true);
+    expect(submit).not.toHaveBeenCalled();
+    expect((await copyBlock(ctx, { ...args, target_section: "🎨" })).isError).toBeFalsy();
+  });
+  it("does not copy notes from a booking section via a role", async () => {
+    const trip = fixture();
+    trip.itinerary.sections.push({
+      ...trip.itinerary.sections[2]!,
+      id: 11,
+      type: "flights",
+      blocks: [{ ...note, id: 333 }],
+    });
+    const { ctx, submit } = mockBookingContext(trip);
+    expect(
+      (await copyBlock(ctx, { trip_key, block: "the flight", target_day: "day 1" })).isError,
+    ).toBe(true);
+    expect(submit).not.toHaveBeenCalled();
+  });
+  it("detects a concurrently rescheduled target day", async () => {
+    const { ctx, refreshAfterSubmit } = mockBookingContext(fixture());
+    refreshAfterSubmit((t) => {
+      t.itinerary.sections[1]!.date = "2030-01-02";
+    });
+    expect((await copyDay(ctx, { ...day, target_day: "2030-01-01" })).isError).toBe(true);
+  });
+  it("avoids IDs still linked from expenses", async () => {
+    const trip = fixture();
+    Object.assign(trip.itinerary, { budget: { expenses: [{ blockId: 750000000 }] } });
+    const { ctx, entry } = mockBookingContext(trip);
+    const rng = vi.spyOn(Math, "random").mockReturnValueOnce(0.75).mockReturnValueOnce(0.5);
+    try {
+      expect(
+        (await copyBlock(ctx, { trip_key, block: "Museum", target_day: "day 2" })).isError,
+      ).toBeFalsy();
+      expect(entry.snapshot.itinerary.sections[1]!.blocks.at(-1)?.id).not.toBe(750000000);
+    } finally {
+      rng.mockRestore();
+    }
+  });
   it("detects conflicting insertions on readback", async () => {
     const { ctx, refreshAfterSubmit } = mockBookingContext(fixture());
     refreshAfterSubmit((t) => {
@@ -196,6 +240,19 @@ describe("remove booking", () => {
     expect(result.content[0]!.text).not.toContain("444444444");
     expect(submit).not.toHaveBeenCalled();
   });
+  it("does not delete another booking when queued indexes shift", async () => {
+    const { ctx, submit, entry } = mockBookingContext(bookings());
+    const args = { trip_key, kind: "flight" as const, booking: "#1" };
+    const results = await Promise.all([removeBooking(ctx, args), removeBooking(ctx, args)]);
+    expect(results.map((r) => !!r.isError)).toEqual([false, true]);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(entry.snapshot.itinerary.sections.at(-1)!.blocks[0]?.id).toBe(34);
+  });
+  it.each(["1", "id:30"])("requires explicit #N instead of %s", async (booking) => {
+    const { ctx, submit } = mockBookingContext(bookings());
+    expect((await removeBooking(ctx, { trip_key, kind: "hotel", booking })).isError).toBe(true);
+    expect(submit).not.toHaveBeenCalled();
+  });
   it("refuses duplicate block IDs", async () => {
     const trip = bookings();
     trip.itinerary.sections[0]!.blocks.push({ id: 30, type: "unknown" });
@@ -261,6 +318,24 @@ describe("copy trip", () => {
     expect((await copyTrip(ctx, { trip_key })).content[0]!.text).toContain("before retrying");
     expect(request).toHaveBeenCalledTimes(1);
   });
+  it("rejects negative read and delete envelopes", async () => {
+    const fetch = vi
+      .fn()
+      .mockImplementation(async () => Response.json({ success: false, tripPlan: source }));
+    vi.stubGlobal("fetch", fetch);
+    const rest = new RestClient({
+      baseUrl: "https://wanderlog.test",
+      wsBaseUrl: "wss://wanderlog.test",
+      userAgent: "test",
+      cookieHeader: "",
+    });
+    const { ctx, submit } = context();
+    Object.assign(ctx, { rest });
+    expect((await copyTrip(ctx, { trip_key, title: "Copy" })).isError).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(submit).not.toHaveBeenCalled();
+    await expect(rest.deleteTrip(trip_key)).rejects.toThrow("deletion failed");
+  });
   it("requires a successful API envelope and distinct key", async () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
@@ -273,6 +348,7 @@ describe("copy trip", () => {
     for (const response of [
       { success: false, data: target },
       { success: true, data: source },
+      ...[42, [], " ", "key/other"].map((key) => ({ success: true, data: { ...target, key } })),
       { success: true },
     ]) {
       fetch.mockResolvedValueOnce(Response.json(response));

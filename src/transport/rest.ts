@@ -119,7 +119,7 @@ export class RestClient {
 
   async getTripWithResources(tripKey: string): Promise<{ tripPlan: TripPlan; geos: Geo[] }> {
     const env = await this.readTrip(tripKey, true);
-    if (!env.tripPlan) {
+    if (env.success === false || !env.tripPlan) {
       throw new WanderlogNotFoundError("Trip", tripKey);
     }
     return { tripPlan: env.tripPlan, geos: env.resources?.geos ?? [] };
@@ -400,7 +400,8 @@ export class RestClient {
     );
     if (
       env.success !== true ||
-      !env.data?.key ||
+      typeof env.data?.key !== "string" ||
+      !/^[a-zA-Z0-9_-]+$/.test(env.data.key) ||
       env.data.key === tripKey ||
       !Number.isSafeInteger(env.data.id)
     ) {
@@ -413,6 +414,11 @@ export class RestClient {
   }
 
   async deleteTrip(tripKey: string): Promise<void> {
-    await this.request<Envelope<{}>>("DELETE", `/api/tripPlans/${encodeURIComponent(tripKey)}`);
+    const result = await this.request<Envelope<{}>>(
+      "DELETE",
+      `/api/tripPlans/${encodeURIComponent(tripKey)}`,
+    );
+    if (result.success === false)
+      throw new WanderlogError("Trip deletion failed.", "delete_failed");
   }
 }

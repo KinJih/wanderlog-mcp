@@ -25,6 +25,8 @@ export const removeBookingDescription =
 type Args = z.infer<z.ZodObject<typeof removeBookingInputSchema>>;
 
 function selectBooking(trip: TripPlan, { kind, booking }: Args) {
+  if (/^(?:[+-]?\d+|id:.*)$/i.test(booking))
+    throw new WanderlogValidationError("Use #N for an index or provide a named booking.");
   if (kind !== "flight") {
     try {
       return resolveBookingRef(trip, booking, kind === "rental_car" ? "rentalCar" : kind);
@@ -50,7 +52,7 @@ function selectBooking(trip: TripPlan, { kind, booking }: Args) {
     }
     throw new WanderlogValidationError("No flight at that index.");
   }
-  if (!/^[a-z0-9]{2}\s*\d{1,4}(?:\s+[a-z]{3}\s*(?:->|→|-)\s*[a-z]{3})?$/i.test(booking))
+  if (!/^(?!\d{2})[a-z0-9]{2}\s*\d{1,4}(?:\s+[a-z]{3}\s*(?:->|→|-)\s*[a-z]{3})?$/i.test(booking))
     throw new WanderlogValidationError(
       "Use a flight code, a code with its route (XY123 DEN-SEA), or #N.",
     );
@@ -68,13 +70,18 @@ export async function removeBooking(ctx: AppContext, input: Args): Promise<ToolR
     if (!parsed.success)
       throw new WanderlogValidationError("Specify the trip, booking kind and booking reference.");
     const args = parsed.data;
+    // An earlier queued deletion can shift every subsequent #N reference.
+    const initial = (await ctx.tripCache.getEntry(args.trip_key)).snapshot;
+    const expected = requireBookingBlockId(selectBooking(initial, args).block.id);
+    if (findBlocksById(initial, expected).length !== 1)
+      throw new WanderlogValidationError("The booking cannot be uniquely identified.");
     const text = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
       const { sectionIndex, blockIndex, block, label } = selectBooking(trip, args);
       const id = requireBookingBlockId(block.id);
-      if (findBlocksById(trip, id).length !== 1)
+      if (id !== expected || findBlocksById(trip, id).length !== 1)
         throw new WanderlogValidationError(
-          "This booking shares an identifier with another block. Nothing removed.",
+          "The booking selection changed. Read the trip before retrying. Nothing removed.",
         );
       const linked = trip.itinerary.budget?.expenses?.filter((e) => e.blockId === id).length ?? 0;
       const saved = await submit(

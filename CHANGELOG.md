@@ -19,6 +19,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Queued booking removals stop if an index now selects another record. Copy operations check destination changes, avoid IDs retained by expenses and validate trip copy responses.
+
 - Flight edits reject known non-airport locations, matching endpoint pins and duplicate legs with differently formatted flight codes.
 - Checklist and place references use the day numbers from the section list. Ambiguous ordinal names and repeated dates require clarification.
 - Cross-day note moves now flag concurrent edits to the note and attempt to save a local recovery backup.
