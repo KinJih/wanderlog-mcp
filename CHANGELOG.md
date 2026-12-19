@@ -22,6 +22,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Editor invitations now require a matching pending recipient before reporting success. The tool does not retry an unverified send.
+
 - `wanderlog_get_trip_url` no longer falls back to the edit key when a view or suggestion link is unavailable or malformed.
 - Collaborator tools stop before sending duplicate invitations or removing an editor whose identity is ambiguous.
 - Media updates reject stale block positions and verify the resulting media list, including removal of the last attachment. Unsupported media in one block no longer prevents listing the others.

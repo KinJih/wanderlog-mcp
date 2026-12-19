@@ -135,9 +135,19 @@ export async function inviteCollaborator(
       return fail(
         "A pending invitation has an unknown recipient. Check invitations in Wanderlog. No email sent.",
       );
-    await ctx.rest.inviteEditor(trip_key, email, message ?? "");
-    return success(
-      "Wanderlog accepted the email invitation for edit access. The recipient must accept it.",
+    // A successful POST may leave the pending list empty. Never repeat the write here.
+    try {
+      await ctx.rest.inviteEditor(trip_key, email, message ?? "");
+      const saved = await ctx.rest.listInvites(trip_key);
+      if (saved.some((item) => inviteEmail(item) === email.toLowerCase()))
+        return success(
+          "Edit invitation is pending for this recipient. Email delivery is unverified.",
+        );
+    } catch {
+      // A transport failure can also occur after the invitation has been submitted.
+    }
+    return fail(
+      "Invitation unverified. Do not resend automatically. Check pending invitations, current editors and the recipient's inbox first.",
     );
   });
 }

@@ -118,6 +118,31 @@ describe("collaboration permissions", () => {
     expect((await inviteCollaborator(ctx, invite)).isError).toBe(true);
     expect(api.inviteEditor).not.toHaveBeenCalled();
   });
+  it("confirms a matching pending recipient without claiming delivery", async () => {
+    const { ctx, api } = setup();
+    api.listInvites
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ inviteeEmail: invite.email.toUpperCase() }]);
+    const result = await inviteCollaborator(ctx, invite);
+    expect(result.isError).toBeFalsy();
+    expect(result.content[0]!.text).toContain("pending");
+    expect(result.content[0]!.text).toContain("delivery is unverified");
+    expect(api.inviteEditor).toHaveBeenCalledTimes(1);
+  });
+  it.each(["empty", "unrelated", "failed"])(
+    "does not claim success or retry when invite readback is %s",
+    async (state) => {
+      const { ctx, api } = setup();
+      api.listInvites.mockResolvedValueOnce([]);
+      if (state === "failed") api.listInvites.mockRejectedValueOnce(new Error("private"));
+      if (state === "unrelated") api.listInvites.mockResolvedValueOnce(["other@example.com"]);
+      const result = await inviteCollaborator(ctx, invite);
+      expect(result.isError).toBe(true);
+      expect(result.content[0]!.text).toContain("Do not resend");
+      expect(api.listInvites).toHaveBeenCalledTimes(2);
+      expect(api.inviteEditor).toHaveBeenCalledTimes(1);
+    },
+  );
   it("sends to one address on confirmation and never auto-retries a failed send", async () => {
     const { ctx, api } = setup();
     api.inviteEditor.mockRejectedValueOnce(new Error("private"));
