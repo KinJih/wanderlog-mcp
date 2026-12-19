@@ -141,14 +141,14 @@ and a ryokan in Shinjuku."
 Use `wanderlog_list_collaborators` for current editors. The trip owner also sees pending invitations. `wanderlog_list_members` includes contributors for expense splitting and may include people who no longer edit the trip.
 
 - For a viewer, call `wanderlog_get_view_link` with `trip_key`. Both `show_notes` and `show_reservations` default to `false`. Only enable them when the user wants to share those details. Anyone with the link can view the chosen content. Creating a link does not send it, revoke earlier links or change an editor's role.
-- For an editor, confirm the recipient, then call `wanderlog_invite_collaborator` with `trip_key`, `email`, an optional `message` and `confirm: true`. This sends a real invitation. Check pending invitations before retrying an interrupted request.
+- For an editor, confirm the recipient, then call `wanderlog_invite_collaborator` with `trip_key`, `email`, an optional `message` and `confirm: true`. This sends a real invitation. Check pending invitations before retrying an interrupted request. If a pending recipient cannot be identified, the tool stops before sending email. Review the invitations in Wanderlog.
 - To revoke edit access, confirm the exact username from the editor list and call `wanderlog_remove_collaborator` with `trip_key`, `username` and `confirm: true`. Existing links remain usable. The tools do not change a named user's role directly.
 
 The owner manages invitations, editor removal and view-link settings. Use `wanderlog_get_trip_url` for opening the trip yourself. Its default link grants edit access. Requests for an unavailable view or suggestion link fail without returning an edit link.
 
 ### Photos and attachments
 
-Owners and editors can use `wanderlog_list_trip_media` with `trip_key` and an optional 1-based `page`. Each page covers up to ten itinerary blocks and shows a `media_ref`, photo count and numbered attachment names where available. Photo positions follow the order in Wanderlog. For `wanderlog_update_trip_media`, provide the trip key, the current reference and one of these operations.
+Owners and editors can use `wanderlog_list_trip_media` with `trip_key` and an optional 1-based `page`. Each page lists up to ten itinerary blocks with their section, position, `media_ref`, photo count and numbered attachment names where available. The tool skips blocks with unsupported media and reports how many it skipped. Photo positions follow the order in Wanderlog. For `wanderlog_update_trip_media`, provide the trip key, the current reference and one of these operations.
 
 | Operation                                      | Parameters                                                               |
 | ---------------------------------------------- | ------------------------------------------------------------------------ |
@@ -156,7 +156,7 @@ Owners and editors can use `wanderlog_list_trip_media` with `trip_key` and an op
 | Detach the first file after confirmation       | `kind: "attachment"`, `action: "remove"`, `position: 1`, `confirm: true` |
 | Append missing suggested photos from Wanderlog | `kind: "photo"`, `action: "refresh"`                                     |
 
-Both photos and attachments support moving and removing. Refresh can bring back previously removed place photos. Listing again provides a fresh reference after a change. Removing a reference leaves the stored file alone. Local file uploads and journal media are outside these tools' scope.
+Both photos and attachments support moving and removing. Refresh can bring back previously removed place photos. If the block moves or its media changes, list it again to get a fresh reference. Removing a reference leaves the stored file alone. Local file uploads and journal media are outside these tools' scope.
 
 ### Copying itineraries and removing bookings
 

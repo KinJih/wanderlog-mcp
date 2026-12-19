@@ -11,23 +11,39 @@ import { isPlaceBlock, type ToolResult } from "../../src/types.ts";
 describe("Sharing and photos on an isolated private itinerary", () => {
   let ctx: AppContext;
   let trip_key: string;
+  const title = `WANDERDOG_TEST_${Date.now()}`;
+  let created: { key: string; id: number } | undefined;
+  async function verifyPrivateTestTrip(expected: { key: string; id: number }) {
+    const saved = await ctx.rest.getTrip(expected.key);
+    if (
+      saved.key !== expected.key ||
+      saved.id !== expected.id ||
+      saved.userId !== ctx.userId ||
+      saved.title !== title ||
+      saved.privacy !== "private"
+    )
+      throw new Error("Refusing to modify an unverified test trip.");
+  }
   beforeAll(async () => {
     ctx = createContext();
     ctx.userId = (await ctx.rest.getUser()).id;
     const geo = (await ctx.rest.geoAutocomplete("Lisbon"))[0]!;
-    trip_key = (
-      await ctx.rest.createTrip({
-        geoIds: [geo.id],
-        startDate: "2099-01-01",
-        endDate: "2099-01-02",
-        title: `WANDERDOG_TEST_${Date.now()}`,
-        privacy: "private",
-      })
-    ).key;
+    created = await ctx.rest.createTrip({
+      geoIds: [geo.id],
+      startDate: "2099-01-01",
+      endDate: "2099-01-02",
+      title,
+      privacy: "private",
+    });
+    await verifyPrivateTestTrip(created);
+    trip_key = created.key;
   }, 30000);
   afterAll(async () => {
     ctx?.pool.closeAll();
-    if (trip_key) await ctx.rest.deleteTrip(trip_key);
+    if (created) {
+      await verifyPrivateTestTrip(created);
+      await ctx.rest.deleteTrip(created.key);
+    }
   }, 20000);
 
   it("checks ownership and creates distinct, unsent view links without modifying the roster", async () => {
@@ -55,7 +71,7 @@ describe("Sharing and photos on an isolated private itinerary", () => {
       ).isError,
     ).toBeFalsy();
     const guest = new RestClient({ ...ctx.config, cookieHeader: "" });
-    const keys = new Set<string>();
+    const keys = new Map<string, { show_notes: boolean; show_reservations: boolean }>();
     for (const show_notes of [false, true]) {
       for (const show_reservations of [false, true]) {
         const result = await getViewLink(ctx, { trip_key, show_notes, show_reservations });
@@ -64,17 +80,20 @@ describe("Sharing and photos on an isolated private itinerary", () => {
         expect(url.startsWith(ctx.config.baseUrl + "/view/")).toBe(true);
         const key = new URL(url).pathname.split("/").at(-1);
         if (!key || key === trip_key) throw new Error("Missing separate view key.");
-        keys.add(key);
-        const visible = await guest.getGuideContent(key).catch(() => {
-          throw new Error("Guest could not read the test view.");
-        });
-        const data = JSON.stringify(visible.itinerary.sections);
-        expect(data.includes(note)).toBe(show_notes);
-        expect(data.includes(confirmation)).toBe(show_reservations);
-        expect(data.includes("TestExampleTransport")).toBe(show_reservations);
+        keys.set(key, { show_notes, show_reservations });
       }
     }
     expect(keys.size).toBe(4);
+    // Check earlier links after the more permissive variants have been created.
+    for (const [key, { show_notes, show_reservations }] of keys) {
+      const visible = await guest.getGuideContent(key).catch(() => {
+        throw new Error("Guest could not read the test view.");
+      });
+      const data = JSON.stringify(visible.itinerary.sections);
+      expect(data.includes(note)).toBe(show_notes);
+      expect(data.includes(confirmation)).toBe(show_reservations);
+      expect(data.includes("TestExampleTransport")).toBe(show_reservations);
+    }
     const after = await ctx.rest.getTrip(trip_key);
     expect(after.privacy).toBe("private");
     expect(after.editors?.map((x) => x.id).join() === before.editors?.map((x) => x.id).join()).toBe(

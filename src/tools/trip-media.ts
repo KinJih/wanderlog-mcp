@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import type { Block, TripPlan, ToolResult } from "../types.js";
+import type { Block, Section, TripPlan, ToolResult } from "../types.js";
 import { isPlaceBlock, isChecklistBlock, isTransitBlock, isRentalCarBlock } from "../types.js";
 import { WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
@@ -54,7 +54,7 @@ function mediaOf(block: Block) {
       (!Array.isArray(photos) || !photos.every((x) => typeof x === "string" && x))) ||
     (attachments !== undefined && !Array.isArray(attachments))
   )
-    throw new WanderlogValidationError("Unsupported media data. Edit this block in Wanderlog.");
+    return undefined;
   return { photos: photos ?? [], attachments: attachments ?? [] };
 }
 // REST and ShareDB can serialize the same attachment properties in a different order.
@@ -69,8 +69,25 @@ function orderedKeys(_key: string, value: unknown): unknown {
   }
   return value;
 }
+function mediaTitle(block: Block) {
+  return isChecklistBlock(block) ? `Checklist "${block.title || "Untitled"}"` : blockLabel(block);
+}
+function mediaTarget(trip: TripPlan, section: Section, block: Block, blockIndex: number) {
+  return [
+    trip.id,
+    section.id,
+    section.date,
+    section.heading,
+    blockIndex,
+    block.id,
+    block.type,
+    isPlaceBlock(block) ? block.place.place_id : null,
+    mediaTitle(block),
+  ];
+}
 function records(trip: TripPlan) {
-  return trip.itinerary.sections.flatMap((section, sectionIndex) =>
+  let skipped = 0;
+  const rows = trip.itinerary.sections.flatMap((section, sectionIndex) =>
     section.blocks.flatMap((block, blockIndex) => {
       if (
         !Number.isSafeInteger(block.id) ||
@@ -84,37 +101,34 @@ function records(trip: TripPlan) {
         )
       )
         return [];
-      if (
-        !isPlaceBlock(block) &&
-        !("attachments" in block && Array.isArray(block.attachments) && block.attachments.length)
-      )
-        return [];
       const media = mediaOf(block);
-      const label = inline(blockLabel(block), 100);
+      if (!media) {
+        skipped++;
+        return [];
+      }
+      if (!isPlaceBlock(block) && !media.attachments.length) return [];
+      const label = inline(mediaTitle(block), 100);
+      const target = mediaTarget(trip, section, block, blockIndex);
       // A concurrent reorder must invalidate positions even when the same number of files remains.
       const ref = createHash("sha256")
-        .update(
-          JSON.stringify(
-            [
-              trip.id,
-              section.id,
-              section.date,
-              block.id,
-              block.type,
-              isPlaceBlock(block) ? block.place.place_id : null,
-              label,
-              media,
-            ],
-            orderedKeys,
-          ),
-        )
+        .update(JSON.stringify([target, media], orderedKeys))
         .digest("hex")
         .slice(0, 24);
       return [
-        { block, sectionIndex, blockIndex, label, section: sectionLabel(section), ref, ...media },
+        {
+          block,
+          sectionIndex,
+          blockIndex,
+          label,
+          target,
+          section: sectionLabel(section),
+          ref,
+          ...media,
+        },
       ];
     }),
   );
+  return { rows, skipped };
 }
 function attachmentLabel(item: unknown) {
   if (item && typeof item === "object") {
@@ -132,14 +146,16 @@ export async function listTripMedia(
   try {
     const args = z.object(listTripMediaInputSchema).parse(input);
     const trip = await checkedTrip(ctx, args.trip_key, false);
-    const rows = records(trip);
+    const { rows, skipped } = records(trip);
     const page = args.page ?? 1;
     const total = Math.max(1, Math.ceil(rows.length / 10));
     if (page > total) return fail(`Choose a page from 1 to ${total}.`);
     const lines = [`Itinerary media • page ${page}/${total}`];
+    if (skipped)
+      lines.push(`Skipped ${skipped} block(s) with unsupported media. Check them in Wanderlog.`);
     for (const row of rows.slice((page - 1) * 10, page * 10)) {
       lines.push(
-        `${row.label} (${inline(row.section)}) • media_ref ${row.ref} • photos ${row.photos.length} • attachments ${row.attachments.length}`,
+        `${row.label} (${inline(row.section)}, block ${row.blockIndex + 1}) • media_ref ${row.ref} • photos ${row.photos.length} • attachments ${row.attachments.length}`,
       );
       row.attachments.forEach((item, i) => lines.push(`  ${i + 1}. ${attachmentLabel(item)}`));
     }
@@ -150,7 +166,7 @@ export async function listTripMedia(
   }
 }
 function select(trip: TripPlan, ref: string) {
-  const [row, other] = records(trip).filter((x) => x.ref === ref);
+  const [row, other] = records(trip).rows.filter((x) => x.ref === ref);
   if (!row || other || findBlocksById(trip, row.block.id).length !== 1)
     throw new WanderlogValidationError(
       "Media selection changed or is ambiguous. Run wanderlog_list_trip_media again.",
@@ -211,12 +227,19 @@ export async function updateTripMedia(
       }
       const saved = await submit(ops, { refreshOnVersionChange: true });
       const [updated, other] = findBlocksById(saved, row.block.id);
+      // A note without attachments disappears from the media listing, so verify
+      // its identity independently of the list's visibility filter.
+      const section = updated && saved.itinerary.sections[updated.sectionIndex];
       if (
         !updated ||
         other ||
-        updated.block.type !== row.block.type ||
+        !section ||
         !isDeepStrictEqual(
-          mediaOf(updated.block)[kind === "photo" ? "photos" : "attachments"],
+          mediaTarget(saved, section, updated.block, updated.blockIndex),
+          row.target,
+        ) ||
+        !isDeepStrictEqual(
+          mediaOf(updated.block)?.[kind === "photo" ? "photos" : "attachments"],
           expected,
         )
       )

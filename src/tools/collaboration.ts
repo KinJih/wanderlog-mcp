@@ -45,14 +45,22 @@ const success = (text: string): ToolResult => ({ content: [{ type: "text", text 
 const fail = (text: string): ToolResult => ({ isError: true, ...success(text) });
 type Input<S extends z.ZodRawShape> = z.infer<z.ZodObject<S>>;
 function inviteEmail(invite: unknown) {
-  if (!invite || typeof invite !== "object") return;
-  const data = invite as Record<string, unknown>;
-  for (const key of ["email", "inviteeEmail", "invitee"]) {
-    const value = data[key];
+  const data =
+    invite && typeof invite === "object"
+      ? (invite as Record<string, unknown>)
+      : ({ email: invite } as Record<string, unknown>);
+  const nested =
+    data.invitee && typeof data.invitee === "object"
+      ? (data.invitee as Record<string, unknown>).email
+      : data.invitee;
+  const emails = new Set<string>();
+  for (const value of [data.email, data.inviteeEmail, nested]) {
     if (typeof value === "string" && z.email().safeParse(value.trim()).success)
-      return value.trim().toLowerCase();
+      emails.add(value.trim().toLowerCase());
   }
+  return emails.size === 1 ? [...emails][0] : undefined;
 }
+
 export async function checkedTrip(ctx: AppContext, key: string, ownerOnly: boolean) {
   const id = requireUserId(ctx);
   const trip = await ctx.rest.getTrip(key);
@@ -75,6 +83,9 @@ export async function listCollaborators(
     const owner = t.contributors?.find((c) => c.id === t.userId);
     if (owner) people.set(owner.id, owner);
     const lines = [`Trip access for "${inline(t.title)}"`];
+    if (!people.has(t.userId))
+      lines.push(`- Owner${t.userId === ctx.userId ? " (you)" : ""}, username unavailable`);
+    if (!Array.isArray(t.editors)) lines.push("Editor roster unavailable.");
     for (const p of people.values())
       lines.push(
         `- @${inline(p.username, 200)} (${p.id === t.userId ? "owner" : "editor"}${p.id === ctx.userId ? ", you" : ""})`,
@@ -117,8 +128,13 @@ export async function inviteCollaborator(
   const { trip_key, email, message } = parsed.data;
   return ownerAction(ctx, trip_key, async () => {
     const pending = await ctx.rest.listInvites(trip_key);
-    if (pending.some((invite) => inviteEmail(invite) === email.toLowerCase()))
+    const recipients = pending.map(inviteEmail);
+    if (recipients.includes(email.toLowerCase()))
       return fail("An invitation is already pending for this address. No email sent.");
+    if (recipients.includes(undefined))
+      return fail(
+        "A pending invitation has an unknown recipient. Check invitations in Wanderlog. No email sent.",
+      );
     await ctx.rest.inviteEditor(trip_key, email, message ?? "");
     return success(
       "Wanderlog accepted the email invitation for edit access. The recipient must accept it.",
@@ -132,10 +148,12 @@ export async function removeCollaborator(
   const parsed = z.object(removeCollaboratorInputSchema).safeParse(input);
   if (!parsed.success) return fail("Confirm the exact editor username before removing access.");
   const { trip_key, username } = parsed.data;
+  const name = username.replace(/^@/, "").trim().toLowerCase();
+  if (!name || name.startsWith("@")) return fail("Enter an exact, nonempty editor username.");
   return ownerAction(ctx, trip_key, async (t) => {
     const byName = (trip: TripPlan) =>
       trip.editors?.filter(
-        (e) => e.username.toLowerCase() === username.replace(/^@/, "").toLowerCase(),
+        (e) => typeof e.username === "string" && e.username.toLowerCase() === name,
       );
     const matches = byName(t);
     const editor = matches?.[0];
@@ -143,6 +161,7 @@ export async function removeCollaborator(
       !editor ||
       matches?.length !== 1 ||
       !Number.isSafeInteger(editor.id) ||
+      t.editors?.filter((person) => person.id === editor.id).length !== 1 ||
       editor.id === t.userId
     )
       return fail("Choose one current editor by exact username. The owner cannot be removed.");

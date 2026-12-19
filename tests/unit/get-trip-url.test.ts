@@ -4,6 +4,14 @@ import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
 import type { TripPlan } from "../../src/types.ts";
 
 describe("pickKey", () => {
+  it.each(["view", "suggest"] as const)("rejects malformed or overlapping %s keys", (mode) => {
+    expect(() => pickKey({ ...queenstownTrip, viewKey: "same", suggestKey: "same" }, mode)).toThrow(
+      "No distinct",
+    );
+    expect(() =>
+      pickKey({ ...queenstownTrip, [mode + "Key"]: [queenstownTrip.editKey] }, mode),
+    ).toThrow("No distinct");
+  });
   it("edit mode returns editKey", () => {
     expect(pickKey(queenstownTrip, "edit")).toBe("vzyrsyhgxvonvxcz");
   });

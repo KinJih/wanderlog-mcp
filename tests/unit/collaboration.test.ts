@@ -42,6 +42,32 @@ function setup(id = 1) {
   return { ...fake, api, t };
 }
 describe("collaboration permissions", () => {
+  it("reports incomplete rosters without inventing current access", async () => {
+    const { ctx, t } = setup();
+    Object.assign(t, { contributors: [], editors: undefined });
+    const result = await listCollaborators(ctx, { trip_key });
+    expect(result.content[0]!.text).toContain("Owner (you)");
+    expect(result.content[0]!.text).toContain("Editor roster unavailable");
+  });
+  it.each([
+    invite.email,
+    { invitee: { email: invite.email } },
+    { unexpected: "unknown" },
+    { email: "other@example.com", inviteeEmail: invite.email },
+  ])("does not resend to ambiguous or pending recipients %j", async (recipient) => {
+    const { ctx, api } = setup();
+    api.listInvites.mockResolvedValue([recipient]);
+    expect((await inviteCollaborator(ctx, invite)).isError).toBe(true);
+    expect(api.inviteEditor).not.toHaveBeenCalled();
+  });
+  it("rejects empty and conflicting editor identities", async () => {
+    const { ctx, t, api } = setup();
+    t.editors.push({ id: 4, username: "" });
+    expect((await removeCollaborator(ctx, { ...remove, username: "@" })).isError).toBe(true);
+    t.editors.push({ id: editor.id, username: "another" });
+    expect((await removeCollaborator(ctx, remove)).isError).toBe(true);
+    expect(api.removeCollaborator).not.toHaveBeenCalled();
+  });
   it("keeps expense contributors separate from current editors", async () => {
     const { ctx, api } = setup();
     api.listInvites.mockResolvedValue([{ inviteeEmail: "One@example.com" }, { invitee: {} }]);
@@ -141,6 +167,21 @@ describe("collaboration permissions", () => {
 });
 describe("collaboration API envelopes", () => {
   afterEach(() => vi.unstubAllGlobals());
+  it("rejects unconfirmed trip identities before integration writes", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const rest = new RestClient(config);
+    for (const response of [
+      { success: false, data: { key: "sample", id: 10 } },
+      { success: true, data: { key: "", id: 1 } },
+      { success: true, data: { key: "sample" } },
+    ]) {
+      fetch.mockResolvedValueOnce(Response.json(response));
+      await expect(
+        rest.createTrip({ geoIds: [1], startDate: "2099-01-01", endDate: "2099-01-02" }),
+      ).rejects.toThrow("not confirmed");
+    }
+  });
   it("uses the intended requests and checks response data", async () => {
     const fetch = vi.fn().mockImplementation(async () => Response.json({ success: true }));
     vi.stubGlobal("fetch", fetch);

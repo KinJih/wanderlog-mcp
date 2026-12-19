@@ -32,6 +32,84 @@ async function ref(ctx: AppContext, index = 0) {
   return { trip_key, media_ref };
 }
 describe("itinerary media", () => {
+  it("isolates unsupported media and still allows edits to intact blocks", async () => {
+    const { ctx, blocks } = setup();
+    blocks().push(
+      Object.assign({ ...visit, id: 99 }, { imageKeys: null }) as unknown as PlaceBlock,
+    );
+    expect((await listTripMedia(ctx, { trip_key })).content[0]!.text).toContain("Skipped 1");
+    expect(
+      (
+        await updateTripMedia(ctx, {
+          ...(await ref(ctx)),
+          kind: "photo",
+          action: "remove",
+          confirm: true,
+          position: 1,
+        })
+      ).isError,
+    ).toBeFalsy();
+    expect(blocks()[2]).toHaveProperty("imageKeys", null);
+  });
+  it("labels checklists and requires reselection after renaming", async () => {
+    const { ctx, blocks, submit } = setup();
+    blocks().push({ type: "checklist", id: 33, title: "Packing", items: [], attachments: files });
+    const listing = (await listTripMedia(ctx, { trip_key })).content[0]!.text;
+    expect(listing).toContain('Checklist "Packing"');
+    expect(listing).toContain("block 3");
+    const selected = await ref(ctx, 2);
+    Object.assign(blocks()[2]!, { title: "Insurance" });
+    expect(
+      (
+        await updateTripMedia(ctx, {
+          ...selected,
+          kind: "attachment",
+          action: "remove",
+          confirm: true,
+          position: 1,
+        })
+      ).isError,
+    ).toBe(true);
+    expect(submit).not.toHaveBeenCalled();
+  });
+  it.each(["place", "day"])(
+    "reports a changed %s after a successful media write",
+    async (change) => {
+      const { ctx, refreshAfterSubmit } = setup();
+      refreshAfterSubmit((saved) => {
+        const section = saved.itinerary.sections[0]!;
+        if (change === "place") Object.assign(section.blocks[0]!, { place: place("Museum") });
+        else section.date = "2099-01-03";
+      });
+      expect(
+        (
+          await updateTripMedia(ctx, {
+            ...(await ref(ctx)),
+            kind: "photo",
+            action: "remove",
+            position: 1,
+            confirm: true,
+          })
+        ).isError,
+      ).toBe(true);
+    },
+  );
+  it("verifies removal of the last attachment when the note disappears from the list", async () => {
+    const { ctx, blocks } = setup();
+    Object.assign(blocks()[1]!, { attachments: [files[0]] });
+    expect(
+      (
+        await updateTripMedia(ctx, {
+          ...(await ref(ctx, 1)),
+          kind: "attachment",
+          action: "remove",
+          position: 1,
+          confirm: true,
+        })
+      ).isError,
+    ).toBeFalsy();
+    expect(blocks()[1]).toHaveProperty("attachments", []);
+  });
   it("lists names without attachment URLs, raw IDs or object keys", async () => {
     const { ctx } = setup();
     const text = (await listTripMedia(ctx, { trip_key })).content[0]!.text;

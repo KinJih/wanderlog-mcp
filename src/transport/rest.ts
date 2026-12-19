@@ -379,8 +379,16 @@ export class RestClient {
         language: "en",
       },
     });
-    if (!env.data) {
-      throw new WanderlogError("Trip creation returned no data", "create_failed");
+    if (
+      env.success !== true ||
+      typeof env.data?.key !== "string" ||
+      !/^[a-zA-Z0-9_-]+$/.test(env.data.key) ||
+      !Number.isSafeInteger(env.data.id)
+    ) {
+      throw new WanderlogError(
+        "Trip creation was not confirmed. Check your trip list before retrying.",
+        "create_failed",
+      );
     }
     return env.data;
   }

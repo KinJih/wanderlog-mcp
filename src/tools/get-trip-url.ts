@@ -33,11 +33,11 @@ export function pickKey(trip: TripPlan, mode: "edit" | "view" | "suggest"): stri
   if (mode === "edit") return trip.editKey ?? trip.key;
   const key = mode === "view" ? trip.viewKey : trip.suggestKey;
   if (
-    !key ||
+    typeof key !== "string" ||
     !/^[a-zA-Z0-9_-]+$/.test(key) ||
     key === trip.editKey ||
     key === trip.key ||
-    (mode === "view" && key === trip.suggestKey)
+    trip.viewKey === trip.suggestKey
   )
     throw new WanderlogError(
       `No distinct ${mode} link is available. No edit link was returned.`,

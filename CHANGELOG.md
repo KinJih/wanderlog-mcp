@@ -22,7 +22,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- `wanderlog_get_trip_url` no longer falls back to the edit key when a view or suggestion link is unavailable.
+- `wanderlog_get_trip_url` no longer falls back to the edit key when a view or suggestion link is unavailable or malformed.
+- Collaborator tools stop before sending duplicate invitations or removing an editor whose identity is ambiguous.
+- Media updates reject stale block positions and verify the resulting media list, including removal of the last attachment. Unsupported media in one block no longer prevents listing the others.
 
 - Queued booking removals stop if an index now selects another record. Copy operations check destination changes, avoid IDs retained by expenses and validate trip copy responses.
 
