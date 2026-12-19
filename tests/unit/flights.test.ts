@@ -454,3 +454,159 @@ describe("getBlockJson", () => {
     expect(text(result)).toContain('"iata": "ORD"');
   });
 });
+
+describe("full flight edits", () => {
+  const args = { trip_key: "trip", flight: "XY123 DEN-SEA" };
+  it("replaces booking data and the airport pin without losing unrelated metadata", async () => {
+    const trip = fixture();
+    const old = trip.itinerary.sections[0]!.blocks[0]! as FlightBlock;
+    Object.assign(old, {
+      extra: "keep",
+      attachments: [{ x: 1 }],
+      text: { ops: [{ insert: "Old\n" }] },
+    });
+    Object.assign(old.flightInfo!.airline!, { icao: "OLD", custom: 1 });
+    Object.assign(old.depart!.airport!, { other: "retain" });
+    const fake = makeFakeContext(trip, {
+      predictions: {
+        "Chicago airport": [{ description: "Chicago", place_id: "ord", types: ["airport"] }],
+      },
+      places: { ord: airportPlace("O'Hare", "Chicago", "ord") },
+    });
+    const result = await editFlight(fake.ctx, {
+      ...args,
+      new_flight: "ab 456",
+      airline_name: "Sample",
+      from_airport: "ORD",
+      from_airport_search: "Chicago airport",
+      confirmation_number: "NEW",
+      traveler_names: ["Alex"],
+      notes: "**New** note",
+      depart_time: "08:00",
+    });
+    expect(result.isError).toBeFalsy();
+    const saved = fake.currentTrip().itinerary.sections[0]!.blocks[0] as FlightBlock;
+    expect(saved).toMatchObject({
+      id: old.id,
+      extra: "keep",
+      attachments: old.attachments,
+      flightInfo: {
+        number: 456,
+        airline: { iata: "AB", name: "Sample", localizedName: "Sample", custom: 1 },
+      },
+      depart: {
+        time: "08:00",
+        airport: { iata: "ORD", googlePlace: { place_id: "ord" }, other: "retain" },
+      },
+      arrive: old.arrive,
+      confirmationNumber: "NEW",
+      travelerNames: ["Alex"],
+    });
+    expect(saved.flightInfo!.airline).not.toHaveProperty("icao");
+    expect(saved.text!.ops![0]).toMatchObject({ insert: "New", attributes: { bold: true } });
+    expect(fake.submittedOps).toHaveLength(1);
+    expect(fake.queries).toEqual(["Chicago airport"]);
+  });
+  it("clears traveler names, notes and confirmation without airport lookups", async () => {
+    const trip = fixture();
+    Object.assign(trip.itinerary.sections[0]!.blocks[0]!, {
+      confirmationNumber: "Old",
+      travelerNames: ["Alex"],
+      text: { ops: [{ insert: "Note\n" }] },
+    });
+    const fake = makeFakeContext(trip);
+    expect(
+      (
+        await editFlight(fake.ctx, {
+          ...args,
+          confirmation_number: "",
+          notes: "",
+          traveler_names: [],
+        })
+      ).isError,
+    ).toBeFalsy();
+    expect(fake.queries).toEqual([]);
+    expect(fake.currentTrip().itinerary.sections[0]!.blocks[0]).toMatchObject({
+      confirmationNumber: "",
+      travelerNames: [],
+      text: { ops: [{ insert: "\n" }] },
+    });
+  });
+  it("refuses to replace embedded flight note content", async () => {
+    const trip = fixture();
+    Object.assign(trip.itinerary.sections[0]!.blocks[0]!, {
+      text: { ops: [{ insert: { image: "example" } }] },
+    });
+    const fake = makeFakeContext(trip);
+    const result = await editFlight(fake.ctx, { ...args, notes: "Change", arrive_time: "20:00" });
+    expect(text(result)).toContain("embedded content");
+    expect(fake.submittedOps).toHaveLength(0);
+  });
+  it("does not pin a hotel when an airport lookup fails", async () => {
+    const fake = makeFakeContext(fixture(), {
+      predictions: {
+        "ORD airport": [{ description: "Airport hotel", place_id: "hotel", types: ["lodging"] }],
+      },
+    });
+    const result = await editFlight(fake.ctx, { ...args, from_airport: "ORD" });
+    expect(text(result)).toContain("No airport found");
+    expect(fake.submittedOps).toHaveLength(0);
+  });
+  it.each(["lodging", "airport"])(
+    "rejects invalid airport details or a reused pin (%s)",
+    async (type) => {
+      const trip = fixture();
+      const leg = trip.itinerary.sections[0]!.blocks[0]! as FlightBlock;
+      leg.depart!.airport!.googlePlace = airportPlace("Denver", "Denver", "den");
+      const id = type === "airport" ? "den" : "hotel";
+      const fake = makeFakeContext(trip, {
+        predictions: { "ORD airport": [{ description: "Denver", place_id: id }] },
+        places: { [id]: { ...airportPlace("Denver", "Denver", id), types: [type] } },
+      });
+      const result = await editFlight(fake.ctx, { ...args, to_airport: "ORD" });
+      expect(text(result)).toMatch(/not an airport|different departure/);
+      expect(fake.submittedOps).toHaveLength(0);
+    },
+  );
+  it("normalizes imported flight numbers and airport codes for duplicate detection", async () => {
+    const other = flight(2, "den", "BOS", 45) as FlightBlock;
+    Object.assign(other.flightInfo!, { number: "0045" });
+    const fake = makeFakeContext(fixture([flight(1, "DEN", "SEA"), other]));
+    expect(text(await editFlight(fake.ctx, { ...args, new_flight: "XY45" }))).toContain(
+      "already in the trip",
+    );
+    expect(fake.submittedOps).toHaveLength(0);
+  });
+  it("does not switch to the opposite flight direction", () => {
+    const trip = fixture([flight(1, "DEN", "SEA")]);
+    expect(resolveFlightRef(trip, "XY123 from SEA").kind).toBe("none");
+    expect(resolveFlightRef(trip, "XY123 SEA-DEN").kind).toBe("none");
+  });
+  it("distinguishes reversed routes and rejects duplicate legs", async () => {
+    const fake = makeFakeContext(
+      fixture([flight(1, "DEN", "SEA"), flight(2, "SEA", "DEN"), flight(3, "DEN", "BOS", 456)]),
+    );
+    expect((await editFlight(fake.ctx, { ...args, new_flight: "XY456" })).isError).toBe(true);
+    expect(fake.submittedOps).toHaveLength(0);
+    expect(
+      (await editFlight(fake.ctx, { ...args, confirmation_number: "Test" })).isError,
+    ).toBeFalsy();
+    const legs = fake.currentTrip().itinerary.sections[0]!.blocks;
+    expect(legs[0]).toMatchObject({ confirmationNumber: "Test" });
+    expect(legs[1]).not.toHaveProperty("confirmationNumber");
+  });
+  it.each([
+    {},
+    { new_flight: "ZZ23" },
+    { new_flight: "XYZ123" },
+    { arrive_date: "2030-02-30" },
+    { from_airport_search: "London" },
+    { to_airport: "ZZZ" },
+    { airline_name: " " },
+    { traveler_names: [""] },
+  ])("rejects incomplete or invalid flight edit %j", async (change) => {
+    const fake = makeFakeContext(fixture());
+    expect((await editFlight(fake.ctx, { ...args, ...change })).isError).toBe(true);
+    expect(fake.submittedOps).toHaveLength(0);
+  });
+});

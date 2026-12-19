@@ -136,7 +136,7 @@ async function checkBackupDirectory(directory: string) {
   return info;
 }
 
-async function saveBackup(ctx: AppContext, trip: TripPlan, tripVersion: number) {
+export async function saveBackup(ctx: AppContext, trip: TripPlan, tripVersion: number) {
   const backupId = randomUUID();
   const { dir, path } = backupPath(ctx, backupId);
   const raw = {

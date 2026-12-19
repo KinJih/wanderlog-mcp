@@ -27,6 +27,9 @@ import {
   setTravelModeInputSchema,
 } from "./tools/set-travel-mode.js";
 import {
+  editChecklistItem,
+  editChecklistItemInputSchema,
+  editChecklistItemDescription,
   removeChecklistItem,
   removeChecklistItemDescription,
   removeChecklistItemInputSchema,
@@ -283,7 +286,7 @@ of places. A complete itinerary uses these building blocks:
      context, multi-stop transit directions, or day-level tips not about a specific place.
      Do NOT use add_note for per-place context — use the "note" param on add_place instead.
      Notes append to the end of the day; pass "after"/"before" (a place, or "note: <text>")
-     or "position" to put one between existing stops. wanderlog_move_block reorders notes too.
+     or "position" to put one between existing stops. Use wanderlog_move_block with target_day to move a standalone note between days.
   3. wanderlog_add_hotel — one hotel block covering the full stay. When the user wants to
      compare hotels by price or filter by amenities/rating, call wanderlog_search_hotels
      FIRST — it returns ranked offers across airbnb/expedia/google/kayak with per-vendor
@@ -293,7 +296,7 @@ of places. A complete itinerary uses these building blocks:
      return ticket, travel insurance) and per-day checklists for days that need advance prep
   5. wanderlog_add_expense — add estimated costs for meals, entrance fees, transport passes.
      Link each expense to its place for budget tracking.
-  6. wanderlog_annotate_place — update an existing place with a note, start/end time, or both.
+  6. wanderlog_annotate_place — update place notes, times or duration_minutes.
      Use append_note to add to a note someone already wrote instead of rewriting it.
   7. wanderlog_search_guides + wanderlog_get_guide — when the user wants inspiration ("give
      me an itinerary I can copy", "what guides exist for Vietnam"), call search_guides FIRST
@@ -303,7 +306,7 @@ of places. A complete itinerary uses these building blocks:
   8. wanderlog_add_transit — ferry / bus / train legs between places (carrier, from/to, dates,
      times). wanderlog_add_car_rental — a rental car with pick-up and drop-off locations/times.
   9. wanderlog_add_flight — one flight leg per call (code, airline, IATA airports, times) to
-     the Flights section; wanderlog_edit_flight changes a flight's date and time in place.
+     the Flights section; wanderlog_edit_flight changes flight details in place.
   10. wanderlog_list_sections shows a trip's lists, days and item counts.
      wanderlog_move_place moves existing places between lists and days without losing
      metadata (pass place_refs to move many at once, atomically). wanderlog_reorder_places
@@ -727,7 +730,7 @@ export function buildServer(ctx: AppContext): McpServer {
   server.registerTool(
     "wanderlog_move_block",
     {
-      title: "Move a block within its itinerary section",
+      title: "Reorder a block or move a note between days",
       description: moveBlockDescription,
       inputSchema: moveBlockInputSchema,
     },
@@ -765,6 +768,19 @@ export function buildServer(ctx: AppContext): McpServer {
     },
     requireAuth(ctx, async (args) =>
       addChecklistItem(ctx, args as Parameters<typeof addChecklistItem>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_edit_checklist_item",
+    {
+      title: "Replace checklist item text",
+      description: editChecklistItemDescription,
+      inputSchema: editChecklistItemInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+    },
+    requireAuth(ctx, async (args) =>
+      editChecklistItem(ctx, args as Parameters<typeof editChecklistItem>[1]),
     ),
   );
 
@@ -1068,14 +1084,14 @@ export function buildServer(ctx: AppContext): McpServer {
   server.registerTool(
     "wanderlog_edit_flight",
     {
-      title: "Edit a flight's departure/arrival date and time",
+      title: "Edit an itinerary flight and booking details",
       description: editFlightDescription,
       inputSchema: editFlightInputSchema,
       annotations: {
         readOnlyHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         idempotentHint: true,
-        openWorldHint: false,
+        openWorldHint: true,
       },
     },
     requireAuth(ctx, async (args) => editFlight(ctx, args as Parameters<typeof editFlight>[1])),

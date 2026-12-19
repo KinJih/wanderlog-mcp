@@ -8,11 +8,20 @@ import {
   type PlaceRefResult,
 } from "../resolvers/place-ref.js";
 import type { AirportEndpoint, FlightBlock, Geo, PlaceData, TripPlan } from "../types.js";
+import {
+  changedFields,
+  findBookingWriteTarget,
+  patchObject,
+  requireBookingBlockId,
+  setField,
+} from "./bookings-shared.js";
+import { deltaPlainText } from "../rich-text.js";
 import { isPlaceBlock } from "../types.js";
 import {
-  assertBlockAtPath,
+  buildNoteDelta,
+  buildNoteReplaceDelta,
+  normalizeNote,
   buildFlightBlock,
-  findBlockById,
   findTripCenter,
   isValidDate,
   requireUserId,
@@ -32,10 +41,14 @@ const AIRPORT_PLACE_TYPES = new Set([
 
 type ToolResult = { content: Array<{ type: "text"; text: string }>; isError?: boolean };
 
+function iata(code?: string) {
+  return code?.trim().toUpperCase();
+}
+
 function flightCode(block: FlightBlock): string {
   const airline = block.flightInfo?.airline?.iata ?? "";
   const number = block.flightInfo?.number != null ? `${block.flightInfo.number}` : "";
-  return `${airline}${number}`.replace(/\s+/g, "").toUpperCase();
+  return `${airline}${number.trim().replace(/^0+(?=\d)/, "")}`.replace(/\s+/g, "").toUpperCase();
 }
 
 function flightLabel(block: FlightBlock): string {
@@ -92,11 +105,15 @@ export function resolveFlightRef(trip: TripPlan, ref: string): PlaceRefResult {
       const airports = parsed.rest.toUpperCase().match(/\b[A-Z]{3}\b/g) ?? [];
       const byRoute = byCode.filter((m) => {
         const block = m.block as FlightBlock;
-        const route = [block.depart?.airport?.iata, block.arrive?.airport?.iata];
+        const route = [iata(block.depart?.airport?.iata), iata(block.arrive?.airport?.iata)];
+        if (airports.length === 1 && /^\s*(from|to)\s/i.test(parsed.rest)) {
+          return route[/^\s*from/i.test(parsed.rest) ? 0 : 1] === airports[0];
+        }
+        if (airports.length === 2) return route[0] === airports[0] && route[1] === airports[1];
         return airports.every((code) => route.includes(code));
       });
       if (byRoute.length === 1) return { kind: "unique", match: byRoute[0]! };
-      return { kind: "ambiguous", candidates: byRoute.length > 0 ? byRoute : byCode };
+      return byRoute.length ? { kind: "ambiguous", candidates: byRoute } : { kind: "none" };
     }
   }
 
@@ -329,7 +346,8 @@ async function resolveAirport(
     radius: 15000,
   });
   const prediction =
-    predictions.find((p) => p.types?.some((t) => AIRPORT_PLACE_TYPES.has(t))) ?? predictions[0];
+    predictions.find((p) => p.types?.some((t) => AIRPORT_PLACE_TYPES.has(t))) ??
+    predictions.find((p) => !p.types?.length);
   if (!prediction) {
     throw new WanderlogError(
       `No airport found for "${query}"`,
@@ -338,6 +356,10 @@ async function resolveAirport(
     );
   }
   const googlePlace = await ctx.rest.getPlaceDetails(prediction.place_id);
+  if (googlePlace.types?.length && !googlePlace.types.some((type) => AIRPORT_PLACE_TYPES.has(type)))
+    throw new WanderlogValidationError(
+      "The selected location is not an airport. Search by full airport name.",
+    );
   return { iata, name: googlePlace.name, cityName: cityOf(googlePlace), googlePlace };
 }
 
@@ -382,7 +404,7 @@ export async function addFlight(ctx: AppContext, args: AddFlightArgs): Promise<T
         const block = m.block as FlightBlock;
         return (
           flightCode(block) === parsed.code &&
-          block.depart?.airport?.iata === fromIata &&
+          iata(block.depart?.airport?.iata) === fromIata &&
           block.depart?.date === args.depart_date
         );
       });
@@ -430,6 +452,27 @@ export const editFlightInputSchema = {
     .describe(
       "The flight to edit: its code (e.g. 'EX456' or 'EX 456'), plus its route when legs share a number (e.g. 'XY123 SEA-BOS'), or 'the flight' if the trip has only one.",
     ),
+  new_flight: addFlightInputSchema.flight
+    .optional()
+    .describe("Replacement code, e.g. XY456. Include airline_name when changing carriers."),
+  airline_name: z.string().trim().min(1).optional(),
+  airline_icao: addFlightInputSchema.airline_icao,
+  from_airport: addFlightInputSchema.from_airport.optional(),
+  to_airport: addFlightInputSchema.to_airport.optional(),
+  from_airport_search: addFlightInputSchema.from_airport_search,
+  to_airport_search: addFlightInputSchema.to_airport_search,
+  confirmation_number: z
+    .string()
+    .optional()
+    .describe("New confirmation number. An empty string clears it."),
+  traveler_names: z
+    .array(z.string().trim().min(1))
+    .optional()
+    .describe("Replace all traveler names. An empty array clears them."),
+  notes: z
+    .string()
+    .optional()
+    .describe("Replace the flight note with Markdown. An empty string clears it."),
   allow_local_time_reversal: localTimeOverride,
   depart_date: dateField.optional().describe("New departure date, YYYY-MM-DD."),
   depart_time: timeField.optional().describe("New departure time, HH:mm (24h)."),
@@ -438,132 +481,198 @@ export const editFlightInputSchema = {
 };
 
 export const editFlightDescription = `
-Changes the departure and/or arrival date and time of an existing flight block, in place.
-Only the fields provided are changed; airline, flight number, airports and booking details
-are preserved. Use the actual arrival date for overnight flights. If time zones make local arrival
-the same as or earlier than departure, set allow_local_time_reversal: true.
+Edit one itinerary flight in place. Select it with its current code and route, then provide only
+the changes. Use new_flight for a new code. Changing carriers requires airline_name and clears
+the previous ICAO code unless replaced. Airport edits look up new map pins. Check the returned
+airport names. Use the actual arrival date for overnight trips and allow_local_time_reversal
+when local clocks reverse. This only edits Wanderlog and does not change an airline reservation.
 `.trim();
 
-type EditFlightArgs = {
-  trip_key: string;
-  flight: string;
-  allow_local_time_reversal?: boolean;
-  depart_date?: string;
-  depart_time?: string;
-  arrive_date?: string;
-  arrive_time?: string;
-};
+type EditFlightArgs = z.infer<z.ZodObject<typeof editFlightInputSchema>>;
+type Airport = NonNullable<AirportEndpoint["airport"]>;
 
-type Endpoint = "depart" | "arrive";
+function flightPatch(block: FlightBlock, args: EditFlightArgs, from?: Airport, to?: Airport) {
+  const info = block.flightInfo;
+  const code = args.new_flight ? parseFlightCode(args.new_flight) : undefined;
+  const carrierChanged = code && code.airline !== iata(info?.airline?.iata);
+  if (carrierChanged && !args.airline_name)
+    throw new WanderlogValidationError("Supply airline_name when changing the carrier.");
+  const airline = { ...info?.airline };
+  if (code) airline.iata = code.airline;
+  if (args.airline_name) airline.name = airline.localizedName = args.airline_name;
+  if (args.airline_icao) airline.icao = args.airline_icao.toUpperCase();
+  else if (carrierChanged) delete airline.icao;
+  const flightInfo = {
+    number: code?.number,
+    airline: code || args.airline_name || args.airline_icao ? airline : undefined,
+  };
+  const depart = {
+    date: args.depart_date,
+    time: args.depart_time,
+    airport: from ? { ...block.depart?.airport, ...from } : undefined,
+  };
+  const arrive = {
+    date: args.arrive_date,
+    time: args.arrive_time,
+    airport: to ? { ...block.arrive?.airport, ...to } : undefined,
+  };
+  const booking = {
+    confirmationNumber: args.confirmation_number,
+    travelerNames: args.traveler_names,
+  };
+  return { flightInfo, depart, arrive, booking };
+}
 
-export async function editFlight(ctx: AppContext, args: EditFlightArgs): Promise<ToolResult> {
+export async function editFlight(ctx: AppContext, input: EditFlightArgs): Promise<ToolResult> {
   try {
-    const changes: Array<{ endpoint: Endpoint; field: "date" | "time"; value: string }> = [];
-    for (const [endpoint, field, value] of [
-      ["depart", "date", args.depart_date],
-      ["depart", "time", args.depart_time],
-      ["arrive", "date", args.arrive_date],
-      ["arrive", "time", args.arrive_time],
-    ] as Array<[Endpoint, "date" | "time", string | undefined]>) {
-      if (value === undefined) continue;
-      if (field === "date" && !isValidDate(value)) {
-        throw new WanderlogValidationError(`Invalid ${endpoint}_date: "${value}".`);
-      }
-      if (field === "time" && !TIME_REGEX.test(value)) {
-        throw new WanderlogValidationError(`Invalid ${endpoint}_time: "${value}".`);
-      }
-      changes.push({ endpoint, field, value });
-    }
-    if (changes.length === 0) {
+    const parsed = z.object(editFlightInputSchema).safeParse(input);
+    if (!parsed.success) throw new WanderlogValidationError(parsed.error.issues[0]!.message);
+    const args = parsed.data;
+    const {
+      trip_key,
+      flight,
+      allow_local_time_reversal,
+      from_airport_search,
+      to_airport_search,
+      ...updates
+    } = args;
+    if (!Object.values(updates).some((v) => v !== undefined))
+      throw new WanderlogValidationError("Provide at least one flight field to change.");
+    if ((from_airport_search && !args.from_airport) || (to_airport_search && !args.to_airport))
       throw new WanderlogValidationError(
-        "Provide at least one of depart_date, depart_time, arrive_date, arrive_time.",
+        "Include the corresponding airport code with each airport search.",
       );
+    for (const date of [args.depart_date, args.arrive_date]) {
+      if (date && !isValidDate(date)) throw new WanderlogValidationError("Invalid flight date.");
     }
-
-    const result = await submitOp(ctx, args.trip_key, async (entry, submit) => {
-      const resolved = resolveFlightRef(entry.snapshot, args.flight);
-      if (resolved.kind === "none") {
+    const initial = await ctx.tripCache.getEntry(trip_key);
+    const selected = resolveFlightRef(initial.snapshot, flight);
+    if (selected.kind === "none")
+      throw new WanderlogError(`No flight matching "${flight}" found`, "place_ref_not_found");
+    if (selected.kind === "ambiguous")
+      return { content: [{ type: "text", text: describeCandidates(flight, selected.candidates) }] };
+    if (selected.match.block.type !== "flight")
+      throw new WanderlogValidationError("Choose a flight block.");
+    const id = requireBookingBlockId(selected.match.block.id);
+    const [from, to] = await Promise.all([
+      args.from_airport
+        ? resolveAirport(
+            ctx,
+            initial.snapshot,
+            initial.geos,
+            args.from_airport.toUpperCase(),
+            from_airport_search,
+          )
+        : undefined,
+      args.to_airport
+        ? resolveAirport(
+            ctx,
+            initial.snapshot,
+            initial.geos,
+            args.to_airport.toUpperCase(),
+            to_airport_search,
+          )
+        : undefined,
+    ]);
+    const text = await submitOp(ctx, trip_key, async (entry, submit) => {
+      const trip = entry.snapshot;
+      const resolved = resolveFlightRef(trip, flight);
+      const current = findBookingWriteTarget(trip, id);
+      if (
+        resolved.kind !== "unique" ||
+        resolved.match.block.id !== id ||
+        current?.block.type !== "flight"
+      )
         throw new WanderlogError(
-          `No flight matching "${args.flight}" found`,
-          "place_ref_not_found",
+          "Flight selection changed. Read the trip and retry.",
+          "stale_target",
         );
-      }
-      if (resolved.kind === "ambiguous") {
-        return {
-          response: {
-            content: [
-              { type: "text" as const, text: describeCandidates(args.flight, resolved.candidates) },
-            ],
+      const block = current.block as FlightBlock;
+      const patch = flightPatch(block, args, from, to);
+      if (args.depart_date || args.depart_time || args.arrive_date || args.arrive_time)
+        validateFlightOrder(
+          {
+            date: args.depart_date ?? block.depart?.date,
+            time: args.depart_time ?? block.depart?.time,
           },
-        };
-      }
-      if (resolved.match.block.type !== "flight") {
-        throw new WanderlogValidationError(`"${args.flight}" is not a flight block.`);
-      }
+          {
+            date: args.arrive_date ?? block.arrive?.date,
+            time: args.arrive_time ?? block.arrive?.time,
+          },
+          allow_local_time_reversal,
+        );
+      const departure = from ?? block.depart?.airport;
+      const arrival = to ?? block.arrive?.airport;
+      const origin = iata(departure?.iata);
+      const pin = departure?.googlePlace?.place_id;
+      if (
+        (from || to) &&
+        (origin === iata(arrival?.iata) || (pin && pin === arrival?.googlePlace?.place_id))
+      )
+        throw new WanderlogValidationError("Choose different departure and arrival airports.");
+      const date = args.depart_date ?? block.depart?.date;
+      const code = args.new_flight ? parseFlightCode(args.new_flight)!.code : flightCode(block);
+      if (
+        (args.new_flight || from || args.depart_date) &&
+        origin &&
+        date &&
+        code &&
+        allFlights(trip).some((m) => {
+          const other = m.block as FlightBlock;
+          return (
+            other.id !== id &&
+            flightCode(other) === code &&
+            iata(other.depart?.airport?.iata) === origin &&
+            other.depart?.date === date
+          );
+        })
+      )
+        throw new WanderlogValidationError(
+          "This flight from that airport on that date is already in the trip.",
+        );
 
-      const blockId = resolved.match.block.id;
-      const current = findBlockById(entry.snapshot, blockId);
-      if (!current) throw new WanderlogError("Flight moved or was removed", "stale_target");
-      const block = assertBlockAtPath(
-        entry.snapshot,
-        current.sectionIndex,
-        current.blockIndex,
-        blockId,
-      ) as FlightBlock & Record<string, unknown>;
-      validateFlightOrder(
-        {
-          date: args.depart_date ?? block.depart?.date,
-          time: args.depart_time ?? block.depart?.time,
-        },
-        {
-          date: args.arrive_date ?? block.arrive?.date,
-          time: args.arrive_time ?? block.arrive?.time,
-        },
-        args.allow_local_time_reversal,
-      );
-      const blockPath = [
-        "itinerary",
-        "sections",
-        current.sectionIndex,
-        "blocks",
-        current.blockIndex,
-      ];
-
+      const path = ["itinerary", "sections", current.sectionIndex, "blocks", current.blockIndex];
       const ops: Json0Op[] = [];
-      for (const endpoint of ["depart", "arrive"] as Endpoint[]) {
-        const mine = changes.filter((c) => c.endpoint === endpoint);
-        if (mine.length === 0) continue;
-        const existing = block[endpoint] as Record<string, unknown> | undefined;
-        if (!existing || typeof existing !== "object") {
-          const obj: Record<string, string> = {};
-          for (const c of mine) obj[c.field] = c.value;
-          ops.push({ p: [...blockPath, endpoint], oi: obj });
-          continue;
-        }
-        for (const c of mine) {
-          const op: Json0Op = { p: [...blockPath, endpoint, c.field], oi: c.value };
-          if (c.field in existing) op.od = existing[c.field] as string | null;
-          ops.push(op);
-        }
-      }
-      await submit(ops);
-
-      const updated = findBlockById(entry.snapshot, blockId)?.block as FlightBlock | undefined;
-      if (!updated)
-        throw new WanderlogError("Updated flight could not be verified", "stale_target");
-      for (const c of changes) {
-        if ((updated[c.endpoint] as Record<string, unknown> | undefined)?.[c.field] !== c.value) {
-          throw new WanderlogError("Updated flight fields could not be verified", "stale_target");
+      for (const key of ["flightInfo", "depart", "arrive"] as const)
+        ops.push(...patchObject(path, key, block[key], patch[key]));
+      for (const [key, value] of changedFields(block, patch.booking))
+        ops.push(setField([...path, key], block[key as keyof FlightBlock], value));
+      if (args.notes !== undefined) {
+        if (block.text?.ops?.some((op) => typeof op.insert !== "string"))
+          throw new WanderlogValidationError(
+            "This flight note contains embedded content. Edit it in Wanderlog.",
+          );
+        const p = [...path, "text"];
+        if (!block.text) ops.push(setField(p, block.text, buildNoteDelta(args.notes)));
+        else {
+          const o = buildNoteReplaceDelta(block.text, args.notes);
+          if (o.length) ops.push({ p, t: "rich-text", o });
         }
       }
-      const fmt = (e?: { date?: string; time?: string }) =>
-        [e?.date, e?.time].filter(Boolean).join(" ") || "(unset)";
-      return {
-        text: `Updated ${flightLabel(updated)} in "${entry.snapshot.title}": departs ${fmt(updated.depart)}, arrives ${fmt(updated.arrive)}.`,
-      };
+      if (!ops.length) return "Flight details already match. No changes made.";
+      const saved = await submit(ops, { refreshOnVersionChange: true });
+      const updated = findBookingWriteTarget(saved, id)?.block as FlightBlock | undefined;
+      if (
+        !updated ||
+        updated.type !== "flight" ||
+        changedFields(updated, patch.booking).length ||
+        (["flightInfo", "depart", "arrive"] as const).some(
+          (key) => changedFields(updated[key], patch[key]).length,
+        ) ||
+        (args.notes !== undefined &&
+          normalizeNote(deltaPlainText(updated.text)) !==
+            normalizeNote(deltaPlainText(buildNoteDelta(args.notes))))
+      )
+        throw new WanderlogError(
+          "Flight changes could not be verified. Read the trip before retrying.",
+          "stale_target",
+        );
+      const fmt = (e?: AirportEndpoint) =>
+        [e?.airport?.iata, e?.airport?.name, e?.date, e?.time].filter(Boolean).join(" ") ||
+        "(unset)";
+      return `Updated ${flightLabel(updated)} in "${saved.title}": departs ${fmt(updated.depart)}, arrives ${fmt(updated.arrive)}.`;
     });
-    if ("response" in result && result.response) return result.response;
-    return { content: [{ type: "text", text: (result as { text: string }).text }] };
+    return { content: [{ type: "text", text }] };
   } catch (err) {
     return errorResult(err);
   }

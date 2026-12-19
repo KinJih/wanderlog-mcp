@@ -76,7 +76,7 @@ export function findBlockCandidates(
     if (sectionId === undefined) return notes;
     return notes.filter((candidate) => candidate.section.id === sectionId);
   }
-  const resolved = resolvePlaceRef(trip, ref);
+  const resolved = resolvePlaceRef(trip, ref, { checkOrdinalNames: true, allCandidates: true });
   if (resolved.kind === "unique") return [resolved.match];
   if (resolved.kind === "ambiguous") return resolved.candidates;
   return [];
@@ -99,6 +99,7 @@ export function pickUniqueBlock(
   }
   if (candidates.length > 1) {
     const lines = candidates
+      .slice(0, 10)
       .map(
         (candidate, index) =>
           `  ${index + 1}. ${blockLabel(candidate.block)} — ${sectionLabel(candidate.section)}`,

@@ -2,7 +2,7 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
-import { resolveDay } from "../resolvers/day.js";
+import { resolveListedDay } from "../resolvers/day.js";
 import { isChecklistBlock, type ChecklistBlock, type Section, type TripPlan } from "../types.js";
 import { sectionLabel } from "./block-ref.js";
 import { removeNoteInputSchema } from "./remove-note.js";
@@ -39,7 +39,7 @@ function describeChecklist({ block, section }: Candidate): string {
 }
 
 export function selectChecklist(trip: TripPlan, args: Args): Candidate {
-  const day = args.day === undefined ? undefined : resolveDay(trip, args.day);
+  const day = args.day === undefined ? undefined : resolveListedDay(trip, args.day);
   const candidates: Candidate[] = [];
   trip.itinerary.sections.forEach((section, sectionIndex) => {
     if (day && section !== day) return;

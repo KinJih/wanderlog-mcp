@@ -1,13 +1,13 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
-import { collapseWhitespace } from "../rich-text.js";
+import { collapseWhitespace, deltaPlainText, markdownToDelta } from "../rich-text.js";
 import { isChecklistBlock } from "../types.js";
 import { findBlocksById } from "./bookings-shared.js";
 import { validatePosition } from "./organization-shared.js";
 import { selectChecklist, removeChecklistInputSchema } from "./remove-checklist.js";
 import { extractDeltaText } from "./remove-note.js";
-import { submitOp } from "./shared.js";
+import { buildNoteReplaceDelta, normalizeNote, submitOp } from "./shared.js";
 
 export const removeChecklistItemInputSchema = {
   ...removeChecklistInputSchema,
@@ -27,6 +27,12 @@ export const removeChecklistItemInputSchema = {
       "Current 1-based item position. Use to distinguish duplicate text. The text must also match.",
     ),
 };
+export const editChecklistItemInputSchema = {
+  ...removeChecklistItemInputSchema,
+  new_text: z.string().trim().min(1).describe("Replacement item text. Supports inline Markdown."),
+};
+export const editChecklistItemDescription =
+  "Replace a whole checklist item by exact visible text, keeping its checked state. Use item_position for duplicates. For substring edits use wanderlog_edit_note.";
 export const reorderChecklistItemsInputSchema = {
   ...removeChecklistItemInputSchema,
   position: z.number().int().positive().describe("New 1-based position within the same checklist."),
@@ -39,6 +45,10 @@ export const reorderChecklistItemsDescription =
 type Args = z.infer<z.ZodObject<typeof removeChecklistItemInputSchema>>;
 type MoveArgs = z.infer<z.ZodObject<typeof reorderChecklistItemsInputSchema>>;
 
+export function editChecklistItem(ctx: AppContext, args: Args & { new_text: string }) {
+  return changeItem(ctx, args, { type: "edit", text: args.new_text.trim() });
+}
+
 export function removeChecklistItem(ctx: AppContext, args: Args) {
   return changeItem(ctx, args, { type: "remove" });
 }
@@ -49,7 +59,7 @@ export function reorderChecklistItems(ctx: AppContext, args: MoveArgs) {
 async function changeItem(
   ctx: AppContext,
   args: Args,
-  action: { type: "remove" } | { type: "move"; position: number },
+  action: { type: "edit"; text: string } | { type: "remove" } | { type: "move"; position: number },
 ) {
   try {
     const text = await submitOp(ctx, args.trip_key, async (entry, submit) => {
@@ -78,6 +88,36 @@ async function changeItem(
       )
         throw new WanderlogValidationError("Checklist item ID is missing or duplicated.");
       const p = ["itinerary", "sections", sectionIndex, "blocks", blockIndex, "items", index];
+      if (action.type === "edit") {
+        const expected = normalizeNote(deltaPlainText(markdownToDelta(action.text)));
+        if (!expected.trim())
+          throw new WanderlogValidationError("Replacement text cannot be blank.");
+        if (!item.text || item.text.ops?.some((op) => typeof op.insert !== "string"))
+          throw new WanderlogValidationError(
+            "This item contains embedded content. Edit it in Wanderlog.",
+          );
+        if (findBlocksById(entry.snapshot, block.id).length !== 1)
+          throw new WanderlogValidationError("Checklist ID is duplicated.");
+        const saved = await submit(
+          [{ p: [...p, "text"], t: "rich-text", o: buildNoteReplaceDelta(item.text, action.text) }],
+          { refreshOnVersionChange: true },
+        );
+        const [match, duplicate] = findBlocksById(saved, block.id);
+        const items =
+          match && !duplicate && isChecklistBlock(match.block)
+            ? match.block.items.filter((i) => i.id === item.id)
+            : [];
+        if (
+          items.length !== 1 ||
+          items[0]!.checked !== item.checked ||
+          normalizeNote(extractDeltaText(items[0]!.text)) !== expected
+        )
+          throw new WanderlogError(
+            "Could not verify the item text and checked state. Re-read the checklist.",
+            "stale_target",
+          );
+        return `Updated checklist item #${index + 1}. Checked state preserved.`;
+      }
       if (action.type === "move") {
         validatePosition(action.position, block.items.length, "Item position");
         if (index === action.position - 1) return "Item already at that position. No change made.";
