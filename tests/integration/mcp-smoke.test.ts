@@ -171,6 +171,7 @@ describe("MCP stdio server (smoke)", () => {
       "wanderlog_set_section_style",
       "wanderlog_set_simplify_debt",
       "wanderlog_set_travel_mode",
+      "wanderlog_sort_day",
       "wanderlog_update_car_rental",
       "wanderlog_update_hotel",
       "wanderlog_update_section",
