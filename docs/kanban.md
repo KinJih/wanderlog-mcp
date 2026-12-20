@@ -90,6 +90,7 @@
 - [x] 參考[上游 #112](https://github.com/shaikhspeare/wanderlog-mcp/pull/112) 實作 wanderlog_sort_day，保留 reorder_places 手動調序。只在指定當天有有效開始時間的景點原有位置間按時間由早到晚排序。同時刻維持原順序，筆記、檢查清單、未填或時間無效的景點留在原位。不納入 wanderlog_delete_trip。
   - [x] 透過 submitOp 移動完整區塊並核對結果。測試混合區塊、同時刻、無效時間、已排序時不寫入，以及找不到天次時回報錯誤。
   - [x] format:check、lint（0 錯誤、49 警告）、typecheck、build 及 74 個檔案共 1,337 項單元測試通過。
+  - [x] 三位 subagent 審查後，排序在送出前與讀回後均檢查區段 ID 是否有效且唯一。修正跨年行程的月日比對，多天符合時要求指定天次或完整日期。補測 ISO 時間、同時刻順序和並行編輯後重新讀取，確認只提交一次。格式、lint、型別、建置及 1,345 項單元測試通過。
   - [ ] 已補 mutations.test.ts 的排序與 REST 讀回驗證。WANDERLOG_COOKIE 格式未通過驗證，待使用 MCP Development Test 實測並確認清理。
 
 ### 後續批次

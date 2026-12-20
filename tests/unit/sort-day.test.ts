@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import { sortDay } from "../../src/tools/sort-day.ts";
-import type { PlaceBlock } from "../../src/types.ts";
+import type { PlaceBlock, TripPlan } from "../../src/types.ts";
 import { checklistTrip } from "../fixtures/checklist-trip.ts";
 
 function place(id: number, startTime?: string): PlaceBlock {
@@ -15,7 +15,7 @@ function place(id: number, startTime?: string): PlaceBlock {
   };
 }
 
-function setup(stale = false) {
+function setup(remoteEdit?: (snapshot: TripPlan) => void) {
   const entry = { snapshot: structuredClone(checklistTrip), version: 1 };
   const day = entry.snapshot.itinerary.sections[2]!;
   const [untimed, note, checklist] = day.blocks;
@@ -31,20 +31,30 @@ function setup(stale = false) {
     place(6, "bad"),
   ];
   const writes: Json0Op[][] = [];
+  let refreshed: TripPlan | undefined;
   const client = {
     isSubscribed: true,
     version: 1,
     async submit(ops: Json0Op[]) {
       writes.push(ops);
       this.version++;
+      if (remoteEdit) {
+        refreshed = applyOp(entry.snapshot, ops);
+        remoteEdit(refreshed);
+        this.version++;
+      }
     },
   };
+  const getEntry = vi.fn(async () =>
+    refreshed ? { snapshot: refreshed, version: client.version, client } : entry,
+  );
   const ctx = {
     pool: { get: () => client },
     tripCache: {
-      getEntry: async () => entry,
+      getEntry,
+      invalidate: vi.fn(),
       applyLocalOp: (_key: string, ops: Json0Op[], version: number) => {
-        if (!stale) entry.snapshot = applyOp(entry.snapshot, ops);
+        entry.snapshot = applyOp(entry.snapshot, ops);
         entry.version = version;
       },
     },
@@ -53,6 +63,7 @@ function setup(stale = false) {
     entry,
     day,
     writes,
+    getEntry,
     run: (day = "day 1") => sortDay(ctx, { trip_key: entry.snapshot.key, day }),
   };
 }
@@ -98,11 +109,56 @@ describe("sortDay", () => {
     expect((await run("day 1")).isError).not.toBe(true);
     expect(writes).toHaveLength(1);
   });
-  it("reports an unverified write without resubmitting", async () => {
-    const { run, writes } = setup(true);
-    const result = await run();
-    expect(result.isError).toBe(true);
-    expect(result.content[0]!.text).toContain("verify");
+  it("moves both tied places using local ISO time and preserves their order", async () => {
+    const { entry, day, run } = setup();
+    day.blocks = [
+      place(1, "14:00"),
+      day.blocks[0]!,
+      place(2, "2026-06-01T09:00:00-07:00"),
+      place(3, "09:00"),
+    ];
+    expect((await run()).isError).not.toBe(true);
+    expect(entry.snapshot.itinerary.sections[2]!.blocks.map((b) => b.id)).toEqual([2, 60002, 3, 1]);
+  });
+
+  it("rejects duplicate section IDs before writing even when the day number is unique", async () => {
+    const { entry, day, run, writes } = setup();
+    entry.snapshot.itinerary.sections[0]!.id = day.id;
+    expect((await run()).isError).toBe(true);
+    expect(writes).toHaveLength(0);
+  });
+
+  it("rejects an invalid day ID before writing", async () => {
+    const { day, run, writes } = setup();
+    day.id = Number.NaN;
+    expect((await run()).isError).toBe(true);
+    expect(writes).toHaveLength(0);
+  });
+
+  it.each(["changed time", "duplicate ID", "wrong order"])(
+    "checks the refreshed snapshot after a concurrent edit (%s)",
+    async (change) => {
+      const { run, writes, getEntry } = setup((snapshot) => {
+        const sections = snapshot.itinerary.sections;
+        const day = sections[2]!;
+        if (change === "changed time") (day.blocks[1] as PlaceBlock).startTime = "17:00";
+        if (change === "duplicate ID") sections[3]!.id = day.id;
+        if (change === "wrong order") day.blocks.reverse();
+      });
+      const result = await run();
+      expect(result.isError).toBe(true);
+      expect(result.content[0]!.text).toContain("verify");
+      expect(getEntry).toHaveBeenCalledTimes(2);
+      expect(writes).toHaveLength(1);
+    },
+  );
+
+  it("accepts unrelated changes after a refresh", async () => {
+    const { run, writes, getEntry } = setup((snapshot) => {
+      snapshot.title = "Edited";
+    });
+    expect((await run()).isError).not.toBe(true);
+    expect(getEntry).toHaveBeenCalledTimes(2);
     expect(writes).toHaveLength(1);
   });
 });

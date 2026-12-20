@@ -10,6 +10,11 @@ All notable changes to this project are documented here. The format follows
 
 - `wanderlog_sort_day` sorts timed places within one day by local start time while preserving untimed positions and ties. Based on [upstream PR #112](https://github.com/shaikhspeare/wanderlog-mcp/pull/112).
 
+### Fixed
+
+- Month and day references such as `Jan 1` now match itinerary dates across calendar years. Ambiguous matches require a day number or a unique full date.
+- `wanderlog_sort_day` checks the day’s section ID before writing and again when verifying the saved order.
+
 ## [0.7.0] - 2026-12-19
 
 ### Added

@@ -231,7 +231,9 @@ unknown days, and out-of-range positions return errors without submitting a muta
 Use `wanderlog_sort_day` with `trip_key` and `day` (for example, `day 2` or `2026-05-04`) to
 sort places by local start time. Places in the same minute keep their relative order.
 Notes, checklists and places with missing or invalid start times stay in their original slots.
-If several days share a date, use the day number from `wanderlog_list_sections`.
+A month and day such as `Jan 1` works across calendar years when it matches one day.
+If several days match, use the day number from `wanderlog_list_sections`.
+Sorting requires a valid, unique section ID.
 An already sorted day requires no write.
 
 `wanderlog_reorder_places` changes one place's 1-based position within exactly one `section` or

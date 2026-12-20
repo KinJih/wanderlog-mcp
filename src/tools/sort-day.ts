@@ -1,10 +1,10 @@
 // Based on the behavior of shaikhspeare/wanderlog-mcp PR #112.
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogError } from "../errors.js";
+import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolveListedDay } from "../resolvers/day.js";
-import { isPlaceBlock } from "../types.js";
+import { isPlaceBlock, type Section } from "../types.js";
 import { localClockMinutes, submitOp } from "./shared.js";
 
 export const sortDayInputSchema = z.object({
@@ -21,11 +21,22 @@ export const sortDayInputSchema = z.object({
 export const sortDayDescription =
   "Sort one day's places by local start time, earliest first. Equal minutes keep their order. Notes, checklists and places without a valid start time keep their positions. Already sorted days require no write.";
 
+function uniqueSection(sections: Section[], id: number) {
+  if (!Number.isSafeInteger(id)) return;
+  const matches = sections.filter((section) => section.id === id);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 export async function sortDay(ctx: AppContext, args: z.infer<typeof sortDayInputSchema>) {
   try {
     const text = await submitOp(ctx, args.trip_key, async (entry, submit) => {
       const trip = entry.snapshot;
       const day = resolveListedDay(trip, args.day);
+      if (!uniqueSection(trip.itinerary.sections, day.id)) {
+        throw new WanderlogValidationError(
+          "Cannot sort this day because its section ID is invalid or duplicated.",
+        );
+      }
       const index = trip.itinerary.sections.indexOf(day);
       const slots = day.blocks.flatMap((block, position) => {
         const time = isPlaceBlock(block) ? localClockMinutes(block.startTime) : undefined;
@@ -48,7 +59,7 @@ export async function sortDay(ctx: AppContext, args: z.infer<typeof sortDayInput
       }
       if (!ops.length) return "Day already sorted. No changes made.";
       await submit(ops);
-      const actual = entry.snapshot.itinerary.sections.find((s) => s.id === day.id);
+      const actual = uniqueSection(entry.snapshot.itinerary.sections, day.id);
       if (
         !actual ||
         actual.mode !== "dayPlan" ||
