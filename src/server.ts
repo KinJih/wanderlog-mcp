@@ -217,6 +217,7 @@ import {
   listSectionsDescription,
   listSectionsInputSchema,
 } from "./tools/list-sections.js";
+import { sortDay, sortDayDescription, sortDayInputSchema } from "./tools/sort-day.js";
 import {
   reorderPlaces,
   reorderPlacesDescription,
@@ -345,7 +346,8 @@ of places. A complete itinerary uses these building blocks:
      wanderlog_move_place moves existing places between lists and days without losing
      metadata (pass place_refs to move many at once, atomically). wanderlog_reorder_places
      changes a place's position within one container; wanderlog_reorder_sections changes the
-     order of custom lists. Never guess when a place or section reference is ambiguous —
+     order of custom lists. wanderlog_sort_day sorts timed places by local start time.
+     Never guess when a place or section reference is ambiguous —
      refine it with an ordinal, "on day N" or "in <list>" first.
 
 Example add_place call with all features:
@@ -1157,6 +1159,22 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) =>
       reorderPlaces(ctx, args as Parameters<typeof reorderPlaces>[1]),
     ),
+  );
+
+  server.registerTool(
+    "wanderlog_sort_day",
+    {
+      title: "Sort a day by start time",
+      description: sortDayDescription,
+      inputSchema: sortDayInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    requireAuth(ctx, async (args) => sortDay(ctx, args as Parameters<typeof sortDay>[1])),
   );
 
   server.registerTool(

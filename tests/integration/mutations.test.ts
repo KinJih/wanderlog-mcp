@@ -9,6 +9,7 @@ import { addSection } from "../../src/tools/add-section.ts";
 import { removeChecklistItem, reorderChecklistItems } from "../../src/tools/checklist-items.ts";
 import { listMembers } from "../../src/tools/list-members.ts";
 import { setSectionStyle } from "../../src/tools/set-section-style.ts";
+import { sortDay } from "../../src/tools/sort-day.ts";
 import { setTravelMode } from "../../src/tools/set-travel-mode.ts";
 import { createTrip } from "../../src/tools/create-trip.ts";
 import { deleteSection } from "../../src/tools/delete-section.ts";
@@ -197,6 +198,26 @@ describe("Mutation tools (live round-trip)", () => {
       expect(forwardBlocks.find((block) => block.id === original.id)).toEqual(original);
     }
   }, 90_000);
+
+  it("sort_day restores timed places while keeping the untimed castle fixed", async () => {
+    const trip_key = tripKey!;
+    const readDay = async () =>
+      (await ctx.rest.getTrip(trip_key)).itinerary.sections.find(
+        (section) => section.mode === "dayPlan" && section.date === "2099-01-01",
+      )!.blocks;
+    const before = await readDay();
+    const [, early, late] = before.filter(isPlaceBlock);
+    const reversed = await moveBlock(ctx, {
+      trip_key,
+      block: late!.place.name,
+      before: early!.place.name,
+    });
+    expect(reversed.isError).not.toBe(true);
+    expect(await readDay()).toEqual([before[0], late, early]);
+    const result = await sortDay(ctx, { trip_key, day: "day 1" });
+    expect(result.isError).not.toBe(true);
+    expect(await readDay()).toEqual(before);
+  }, 30_000);
 
   it("reads the member roster and persists the mode on a destination", async () => {
     const trip_key = tripKey!;

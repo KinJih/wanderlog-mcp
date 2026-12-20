@@ -123,6 +123,7 @@ and a ryokan in Shinjuku."
 | `wanderlog_remove_place`              | Remove a place by natural-language reference                                                                    |
 | `wanderlog_move_block`                | Reorder places, reservations or notes within a section, or move a standalone note across days                   |
 | `wanderlog_move_place`                | Move one or many places to another list or itinerary day in one change, preserving metadata                     |
+| `wanderlog_sort_day`                  | Sort timed places on one day by local start time, leaving other blocks in place                                 |
 | `wanderlog_reorder_places`            | Reorder places within one list or itinerary day using explicit 1-based positions                                |
 | `wanderlog_reorder_sections`          | Reorder custom lists using 1-based positions                                                                    |
 | `wanderlog_update_trip_dates`         | Change a trip's date range                                                                                      |
@@ -226,6 +227,14 @@ a list, for example `2nd Starbucks on day 3` or `Louvre in Places to visit`. Amb
 unknown days, and out-of-range positions return errors without submitting a mutation.
 
 ### Reordering places and custom lists
+
+Use `wanderlog_sort_day` with `trip_key` and `day` (for example, `day 2` or `2026-05-04`) to
+sort places by local start time. Places in the same minute keep their relative order.
+Notes, checklists and places with missing or invalid start times stay in their original slots.
+A month and day such as `Jan 1` works across calendar years when it matches one day.
+If several days match, use the day number from `wanderlog_list_sections`.
+Sorting requires a valid, unique section ID.
+An already sorted day requires no write.
 
 `wanderlog_reorder_places` changes one place's 1-based position within exactly one `section` or
 `day`. `wanderlog_reorder_sections` similarly changes one custom list's position among custom

@@ -82,9 +82,14 @@ export function resolveDay(trip: TripPlan, ref: string): Section {
         'Try a format like "day 2", "May 4", or "2026-05-04".',
       );
     }
-    const year = new Date(trip.startDate).getUTCFullYear();
-    const iso = `${year}-${pad(month)}-${pad(day)}`;
-    const section = daySections.find((s) => s.date === iso);
+    const suffix = `-${pad(month)}-${pad(day)}`;
+    const matches = daySections.filter((s) => s.date?.endsWith(suffix));
+    if (matches.length > 1) {
+      throw new WanderlogValidationError(
+        `Multiple days match "${ref}". Specify a day number or a unique YYYY-MM-DD date.`,
+      );
+    }
+    const [section] = matches;
     if (!section) {
       throw outOfRange(trip, `${monthName} ${day} is not in this trip`);
     }

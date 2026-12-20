@@ -54,7 +54,11 @@ describe("custom-section MCP tool metadata", () => {
     expect(Object.keys(moveSchema?.properties ?? {})).toEqual(
       expect.arrayContaining(["place_ref", "place_refs", "target_section", "target_day"]),
     );
-    for (const name of ["wanderlog_reorder_places", "wanderlog_reorder_sections"]) {
+    for (const name of [
+      "wanderlog_reorder_places",
+      "wanderlog_reorder_sections",
+      "wanderlog_sort_day",
+    ]) {
       expect(byName.get(name)?.annotations).toMatchObject({
         readOnlyHint: false,
         destructiveHint: false,

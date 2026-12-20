@@ -997,3 +997,14 @@ function appendSeparator(before: string, text: string): string {
 export function buildNoteDelta(text: string | undefined): QuillDelta {
   return { ops: text ? markdownToDelta(`${text}\n`) : [{ insert: "\n" }] };
 }
+
+// Preserve displayed local time even for ISO timestamps with offsets.
+export function localClockMinutes(value?: string): number | undefined {
+  if (typeof value !== "string") return;
+  const match =
+    /^(?:(\d{4}-\d{2}-\d{2})T)?([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?$/.exec(
+      value,
+    );
+  if (!match || (match[1] && !isValidDate(match[1]))) return;
+  return Number(match[2]) * 60 + Number(match[3]);
+}
