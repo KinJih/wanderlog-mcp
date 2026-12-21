@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { annotatePlace } from "../../src/tools/annotate-place.ts";
+import { annotatePlace, batchAnnotatePlaces } from "../../src/tools/annotate-place.ts";
 import { deltaPlainText } from "../../src/rich-text.ts";
 import { formatBlockLine } from "../../src/formatters/trip-summary.ts";
 import {
@@ -301,4 +301,71 @@ it("uses listed day numbers for items and durations and rejects repeated dates",
   const blocks = entry.snapshot.itinerary.sections[1]!.blocks;
   expect(blocks[0]).toMatchObject({ endTime: "11:30" });
   expect(deltaPlainText((blocks[1] as ChecklistBlock).items[0]!.text).trim()).toBe("Changed");
+});
+
+const batch = {
+  trip_key: "k",
+  edits: [
+    { place: "Station", note: "**Platform 2**", start_time: "09:00" },
+    { place: "Museum", append_note: "Tickets", duration_minutes: 45 },
+  ],
+};
+it("previews computed times then submits all place edits together", async () => {
+  const { ctx, entry, submit } = setupDay(start, {
+    ...end,
+    startTime: "10:15",
+    text: { ops: [{ insert: "Book\n" }] },
+  });
+  const before = structuredClone(entry.snapshot);
+  const preview = await batchAnnotatePlaces(ctx, { ...batch, preview: true });
+  expect(preview.content[0]!.text).toContain("11:00");
+  expect(entry.snapshot).toEqual(before);
+  expect(submit).not.toHaveBeenCalled();
+  const result = await batchAnnotatePlaces(ctx, batch);
+  expect(result.content[0]!.text).toContain("Updated 2");
+  expect(submit).toHaveBeenCalledTimes(1);
+  const visits = entry.snapshot.itinerary.sections[0]!.blocks as PlaceBlock[];
+  expect(visits[0]).toMatchObject({ startTime: "09:00" });
+  expect(visits[0]!.text!.ops![0]!.attributes).toMatchObject({ bold: true });
+  expect(visits[1]).toMatchObject({ endTime: "11:00", travelMode: null });
+  expect(deltaPlainText(visits[1]!.text!)).toBe("Book Tickets\n");
+});
+it.each([
+  { place: "Missing", note: "x" },
+  { place: "Station on day 1", note: "x" },
+  { place: "Museum", start_time: "24:30" },
+  { place: "Museum", note: "x", append_note: "y" },
+  { place: "Museum", start_time: "23:30", duration_minutes: 45 },
+  { place: "Museum" },
+])("rejects the whole batch for invalid edit %j", async (edit) => {
+  const { ctx, submit } = setupDay(start, end);
+  expect(
+    (await batchAnnotatePlaces(ctx, { ...batch, edits: [batch.edits[0]!, edit] })).isError,
+  ).toBe(true);
+  expect(submit).not.toHaveBeenCalled();
+});
+it("rejects ambiguous names and duplicate block IDs before submission", async () => {
+  for (const blocks of [
+    [start, end, { ...end, id: 7 }],
+    [start, { ...end, id: start.id }],
+  ]) {
+    const { ctx, submit } = setupDay(...blocks);
+    expect(
+      (
+        await batchAnnotatePlaces(ctx, {
+          trip_key: "k",
+          edits: [batch.edits[0]!, { place: "Museum", note: "x" }],
+        })
+      ).isError,
+    ).toBe(true);
+    expect(submit).not.toHaveBeenCalled();
+  }
+});
+it("verifies every batch edit after a concurrent change without resubmitting", async () => {
+  const { ctx, submit, refreshAfterSubmit } = setupDay(start, { ...end, startTime: "10:15" });
+  refreshAfterSubmit((saved) => {
+    (saved.itinerary.sections[0]!.blocks[1] as PlaceBlock).endTime = "15:00";
+  });
+  expect((await batchAnnotatePlaces(ctx, batch)).isError).toBe(true);
+  expect(submit).toHaveBeenCalledTimes(1);
 });

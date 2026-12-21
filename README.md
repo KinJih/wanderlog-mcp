@@ -117,6 +117,7 @@ and a ryokan in Shinjuku."
 | `wanderlog_remove_expense`            | Remove a budget expense by description (with optional date / amount / currency filters)                         |
 | `wanderlog_edit_expense`              | Change a budget expense's description, amount, currency, category, date, payer or split                         |
 | `wanderlog_annotate_place`            | Update a place’s inline note, start and end times, or visit duration                                            |
+| `wanderlog_batch_annotate_places`     | Preview or update notes and times for up to 50 existing place visits in one write                               |
 | `wanderlog_remove_booking`            | Remove one hotel, flight, transit or rental car record from an itinerary                                        |
 | `wanderlog_copy_block`                | Copy a place or standalone note to a day or list in the same trip                                               |
 | `wanderlog_copy_day`                  | Copy a day’s places, notes and checklists to another day without overwriting existing stops                     |
@@ -172,6 +173,7 @@ Both photos and attachments support moving and removing. Refresh can bring back 
 - To change a flight, pass the current `flight: "XY123 DEN-SEA"` and only the changed fields to `wanderlog_edit_flight`. For example, use `new_flight: "XY456"` and `arrive_time: "14:30"`. Changing carriers requires `airline_name`. When changing airports, check the returned airport names. These edits affect the itinerary only.
 - To move a standalone note with `wanderlog_move_block`, pass `block: "note: Bring tickets"`, `source_day: "day 1"` and `target_day: "day 2"`. The note goes to the end of day 2 unless you specify `position`, `before` or `after`. If another editor changes the note during the move, inspect the trip before retrying. The tool attempts to save a local itinerary backup with those edits and reports its ID.
 - To rename an item with `wanderlog_edit_checklist_item`, pass `checklist: "Packing"`, `item: "Camera"` and `new_text: "Camera and battery"`. Use `item_position` to distinguish duplicates. The checked state stays the same.
+- To review multiple visits, call `wanderlog_batch_annotate_places` with `trip_key`, `preview: true` and `edits: [{"place":"Station on day 1","start_time":"09:00"},{"place":"Museum","start_time":"10:15","duration_minutes":45,"append_note":"Bring tickets"}]`. Repeat with `preview: false` to save. Each call resolves the current trip again. Use one edit per visit. Missing, ambiguous, repeated or invalid targets prevent the entire write. Check the trip before retrying an unverified write, especially when appending notes.
 - To schedule a 90-minute visit, pass `place: "Museum"` and `duration_minutes: 90` to `wanderlog_annotate_place`. The tool calculates the end time from the existing start or a supplied `start_time`. Omit `end_time` and include `overnight: true` if the visit crosses midnight.
 
 - Use `wanderlog_list_members` to find usernames for expenses. The list covers registered contributors and editors available in the trip data.

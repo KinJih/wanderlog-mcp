@@ -4,7 +4,7 @@ import { addChecklist } from "../../src/tools/add-checklist.ts";
 import { addHotel } from "../../src/tools/add-hotel.ts";
 import { addNote } from "../../src/tools/add-note.ts";
 import { addPlace } from "../../src/tools/add-place.ts";
-import { annotatePlace } from "../../src/tools/annotate-place.ts";
+import { annotatePlace, batchAnnotatePlaces } from "../../src/tools/annotate-place.ts";
 import { addSection } from "../../src/tools/add-section.ts";
 import { removeChecklistItem, reorderChecklistItems } from "../../src/tools/checklist-items.ts";
 import { listMembers } from "../../src/tools/list-members.ts";
@@ -217,6 +217,22 @@ describe("Mutation tools (live round-trip)", () => {
     const result = await sortDay(ctx, { trip_key, day: "day 1" });
     expect(result.isError).not.toBe(true);
     expect(await readDay()).toEqual(before);
+  }, 30_000);
+
+  it("previews and saves two visit durations together", async () => {
+    const trip_key = tripKey!;
+    const read = async () =>
+      (await ctx.rest.getTrip(trip_key)).itinerary.sections
+        .find((s) => s.mode === "dayPlan" && s.date === "2099-01-01")!
+        .blocks.filter(isPlaceBlock);
+    const before = await read();
+    const edits = before.slice(1, 3).map((b) => ({ place: b.place.name, duration_minutes: 45 }));
+    expect(
+      (await batchAnnotatePlaces(ctx, { trip_key, edits, preview: true })).isError,
+    ).toBeFalsy();
+    expect(await read()).toEqual(before);
+    expect((await batchAnnotatePlaces(ctx, { trip_key, edits })).isError).toBeFalsy();
+    expect((await read()).slice(1, 3).map((b) => b.endTime)).toEqual(["11:45", "13:45"]);
   }, 30_000);
 
   it("reads the member roster and persists the mode on a destination", async () => {

@@ -93,9 +93,15 @@
   - [x] 三位 subagent 審查後，排序在送出前與讀回後均檢查區段 ID 是否有效且唯一。修正跨年行程的月日比對，多天符合時要求指定天次或完整日期。補測 ISO 時間、同時刻順序和並行編輯後重新讀取，確認只提交一次。格式、lint、型別、建置及 1,345 項單元測試通過。
   - [ ] 已補 mutations.test.ts 的排序與 REST 讀回驗證。WANDERLOG_COOKIE 格式未通過驗證，待使用 MCP Development Test 實測並確認清理。
 
+### ✅ 第二批（批次編輯景點）
+
+- [x] 從 main 的 320e679 開始。wanderlog_batch_annotate_places 一次處理 1 至 50 個既有景點的備註、追加文字、時間與停留長度。preview 可唯讀預覽，寫入時重新解析並整批驗證，透過 submitOp 提交一次並逐筆核對。
+- [x] format:check、lint（0 錯誤、49 警告）、typecheck、build 及 74 個檔案共 1,354 項單元測試通過。
+- [ ] 已補整合測試，核對兩個景點的預覽與寫入後 REST 讀回。本機缺少 .env，環境中的 WANDERLOG_COOKIE 未通過格式驗證，待使用 MCP Development Test 實測。
+
 ### 後續批次
 
-- [ ] 優先支援批次增改、行程與預訂日期平移、寫入預覽
+- [ ] 批次新增景點、行程與預訂日期平移、擴充其他工具的寫入預覽
 - [ ] 衝突檢查納入交通時間、營業時間與休館日
 - [ ] 跨旅行複製、備份差異比較、指定操作復原
 - [ ] 匯出 Markdown、CSV、iCalendar
