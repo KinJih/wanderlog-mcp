@@ -4,12 +4,11 @@ import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import { formatTime } from "../formatters/time.js";
 import type { Json0Op } from "../ot/apply.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
-import { deltaPlainText, markdownToDelta, NOTE_MARKDOWN_HINT } from "../rich-text.js";
+import { composeDelta, deltaPlainText, NOTE_MARKDOWN_HINT } from "../rich-text.js";
 import { isPlaceBlock, type TripPlan, type QuillDelta } from "../types.js";
 import { findBlocksById } from "./bookings-shared.js";
 import { extractDeltaText } from "./remove-note.js";
 import {
-  appendedNotePlainText,
   assertBlockAtPath,
   buildNoteAppendDelta,
   buildNoteReplaceDelta,
@@ -165,16 +164,11 @@ function planEdit(snapshot: TripPlan, args: Args, batch = false) {
   let expectedNote: string | undefined;
   if (args.note || args.append_note) {
     const existingText = (target as { text?: QuillDelta }).text;
-    expectedNote = args.note
-      ? normalizeNote(deltaPlainText(markdownToDelta(args.note)))
-      : appendedNotePlainText(existingText, args.append_note!);
-    ops.push({
-      p: [...blockPath, "text"],
-      t: "rich-text",
-      o: args.note
-        ? buildNoteReplaceDelta(existingText, args.note)
-        : buildNoteAppendDelta(existingText, args.append_note!),
-    });
+    const change = args.note
+      ? buildNoteReplaceDelta(existingText, args.note)
+      : buildNoteAppendDelta(existingText, args.append_note!);
+    expectedNote = normalizeNote(deltaPlainText(composeDelta(existingText?.ops ?? [], change)));
+    ops.push({ p: [...blockPath, "text"], t: "rich-text", o: change });
   }
 
   let endTime = args.end_time;
@@ -235,6 +229,13 @@ function planEdit(snapshot: TripPlan, args: Args, batch = false) {
         throw new WanderlogError("Updated place could not be verified", "stale_target");
       }
       const record = updated as Record<string, unknown>;
+      if (args.start_time || endTime) {
+        validateTimeInputs(
+          typeof record.startTime === "string" ? formatTime(record.startTime) : undefined,
+          typeof record.endTime === "string" ? formatTime(record.endTime) : undefined,
+          args.overnight,
+        );
+      }
       // Equality, not `includes`: an appended note still contains the new text.
       const noteText = normalizeNote(extractDeltaText(record.text as QuillDelta | undefined));
       if (
@@ -253,6 +254,18 @@ function planEdit(snapshot: TripPlan, args: Args, batch = false) {
   };
 }
 
+function verifySavedEdits(snapshot: TripPlan, plans: Array<{ verify(current: TripPlan): void }>) {
+  try {
+    for (const plan of plans) plan.verify(snapshot);
+  } catch {
+    throw new WanderlogError(
+      "Wanderlog saved the write, but the updated place fields could not be verified.",
+      "write_saved_unverified",
+      "Read the trip with wanderlog_get_trip before retrying to avoid appending notes twice.",
+    );
+  }
+}
+
 export async function annotatePlace(
   ctx: AppContext,
   args: Args,
@@ -263,7 +276,7 @@ export async function annotatePlace(
       const plan = planEdit(entry.snapshot, args);
       if (plan.response) return plan;
       await submit(plan.ops);
-      plan.verify(entry.snapshot);
+      verifySavedEdits(entry.snapshot, [plan]);
       return { ...plan, tripTitle: entry.snapshot.title };
     });
     if ("response" in result && result.response) return result.response;
@@ -288,7 +301,7 @@ export async function annotatePlace(
 }
 
 const editSchema = z.strictObject(annotatePlaceInputSchema).omit({ trip_key: true });
-export const batchAnnotatePlacesInputSchema = {
+export const batchAnnotatePlacesInputSchema = z.strictObject({
   trip_key: annotatePlaceInputSchema.trip_key,
   edits: z
     .array(editSchema)
@@ -299,16 +312,16 @@ export const batchAnnotatePlacesInputSchema = {
     .boolean()
     .optional()
     .describe("Set true to validate and show changes without writing. Defaults to false."),
-};
+});
 
-type BatchArgs = z.infer<z.ZodObject<typeof batchAnnotatePlacesInputSchema>>;
+type BatchArgs = z.infer<typeof batchAnnotatePlacesInputSchema>;
 
 export async function batchAnnotatePlaces(
   ctx: AppContext,
   input: BatchArgs,
 ): ReturnType<typeof annotatePlace> {
   try {
-    const { trip_key, edits, preview } = z.object(batchAnnotatePlacesInputSchema).parse(input);
+    const { trip_key, edits, preview } = batchAnnotatePlacesInputSchema.parse(input);
     return await submitOp(ctx, trip_key, async (entry, submit) => {
       const seen = new Set<number>();
       const plans = edits.map((edit, i) => {
@@ -334,7 +347,7 @@ export async function batchAnnotatePlaces(
       });
       if (!preview) {
         await submit(plans.flatMap((plan) => plan.ops));
-        for (const plan of plans) plan.verify(entry.snapshot);
+        verifySavedEdits(entry.snapshot, plans);
       }
       const header = preview
         ? "Preview only. No changes saved."
@@ -350,7 +363,7 @@ export async function batchAnnotatePlaces(
       err instanceof WanderlogError
         ? err.toUserMessage()
         : err instanceof z.ZodError
-          ? "Provide 1–50 valid place edits."
+          ? "Provide 1–50 valid place edits. Use preview: true for a read-only preview. Unknown fields are rejected."
           : "Unable to verify batch changes. Check the trip before retrying.";
     return { content: [{ type: "text" as const, text }], isError: true };
   }

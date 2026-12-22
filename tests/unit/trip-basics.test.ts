@@ -1,3 +1,6 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { buildServer } from "../../src/server.ts";
 import { expect, it, vi } from "vitest";
 import { annotatePlace, batchAnnotatePlaces } from "../../src/tools/annotate-place.ts";
 import { deltaPlainText } from "../../src/rich-text.ts";
@@ -367,5 +370,94 @@ it("verifies every batch edit after a concurrent change without resubmitting", a
     (saved.itinerary.sections[0]!.blocks[1] as PlaceBlock).endTime = "15:00";
   });
   expect((await batchAnnotatePlaces(ctx, batch)).isError).toBe(true);
+  expect(submit).toHaveBeenCalledTimes(1);
+});
+
+it("keeps an image-only note when appending and verifies the final Markdown list item", async () => {
+  const image = { insert: { image: "test-image" } };
+  const { ctx, entry, submit } = setupDay(start, {
+    ...end,
+    text: { ops: [image, { insert: "\n" }] },
+  });
+  const result = await batchAnnotatePlaces(ctx, {
+    trip_key: "k",
+    edits: [
+      { place: "Station", note: "- Passport\n- Tickets" },
+      { place: "Museum", append_note: "Map" },
+    ],
+  });
+  expect(result.isError).toBeFalsy();
+  expect(submit).toHaveBeenCalledTimes(1);
+  const blocks = entry.snapshot.itinerary.sections[0]!.blocks as PlaceBlock[];
+  expect(blocks[0]!.text!.ops!.at(-1)).toMatchObject({ attributes: { list: "bullet" } });
+  expect(blocks[1]!.text!.ops).toEqual([image, { insert: "Map\n" }]);
+});
+
+it("verifies an append after multiple trailing newlines", async () => {
+  const { ctx, entry } = setupDay({ ...end, text: { ops: [{ insert: "Book\n\n" }] } });
+  const result = await annotatePlace(ctx, {
+    trip_key: "k",
+    place: "Museum",
+    append_note: "Tickets",
+  });
+  expect(result.isError).toBeFalsy();
+  expect(
+    deltaPlainText((entry.snapshot.itinerary.sections[0]!.blocks[0] as PlaceBlock).text),
+  ).toContain("Tickets");
+});
+
+it("rejects unknown preview flags before the MCP handler can write", async () => {
+  const { ctx, submit } = setupDay(start);
+  ctx.authenticated = true;
+  const server = buildServer(ctx);
+  const client = new Client({ name: "batch-test", version: "1.0" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await server.connect(b);
+  await client.connect(a);
+  try {
+    const name = "wanderlog_batch_annotate_places";
+    const args = { trip_key: "k", edits: [{ place: "Station", note: "Changed" }] };
+    for (const flag of ["dry_run", "preview_only"]) {
+      const input = { ...args, [flag]: true };
+      expect((await batchAnnotatePlaces(ctx, input)).isError).toBe(true);
+      expect((await client.callTool({ name, arguments: input })).isError).toBe(true);
+    }
+    expect(
+      (await client.callTool({ name, arguments: { ...args, preview: true } })).isError,
+    ).toBeFalsy();
+    expect(submit).not.toHaveBeenCalled();
+    expect((await client.callTool({ name, arguments: args })).isError).toBeFalsy();
+    expect(submit).toHaveBeenCalledTimes(1);
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
+it("reports an acknowledged write when a concurrent edit invalidates the time range", async () => {
+  const { ctx, submit, refreshAfterSubmit } = setupDay({ ...end, endTime: "12:00" });
+  refreshAfterSubmit((saved) => {
+    (saved.itinerary.sections[0]!.blocks[0] as PlaceBlock).endTime = "09:00";
+  });
+  const result = await batchAnnotatePlaces(ctx, {
+    trip_key: "k",
+    edits: [{ place: "Museum", start_time: "10:00" }],
+  });
+  expect(result.isError).toBe(true);
+  expect(result.content[0]!.text).toContain("saved the write");
+  expect(result.content[0]!.text).toContain("before retrying");
+  expect(submit).toHaveBeenCalledTimes(1);
+});
+
+it("does not match a place from another list with the same section ID", async () => {
+  const trip = bookingTrip({ type: "normal", blocks: [] }, { type: "normal", blocks: [end] });
+  Object.assign(trip.itinerary.sections[0]!, { heading: "Culture", id: 1 });
+  Object.assign(trip.itinerary.sections[1]!, { heading: "History", id: 1 });
+  const { ctx, submit } = mockBookingContext(trip);
+  const edit = (place: string) =>
+    batchAnnotatePlaces(ctx, { trip_key: "k", edits: [{ place, note: "Changed" }] });
+  expect((await edit("Museum in Culture")).isError).toBe(true);
+  expect(submit).not.toHaveBeenCalled();
+  expect((await edit("Museum in History")).isError).toBeFalsy();
   expect(submit).toHaveBeenCalledTimes(1);
 });

@@ -97,6 +97,7 @@
 
 - [x] 從 main 的 320e679 開始。wanderlog_batch_annotate_places 一次處理 1 至 50 個既有景點的備註、追加文字、時間與停留長度。preview 可唯讀預覽，寫入時重新解析並整批驗證，透過 submitOp 提交一次並逐筆核對。
 - [x] format:check、lint（0 錯誤、49 警告）、typecheck、build 及 74 個檔案共 1,354 項單元測試通過。
+- [x] 修復五項審查問題。追加保留嵌入圖片，按實際 Delta 核對清單，拒絕未知預覽參數，重新檢查起訖時間，依清單物件定位。格式、lint（0 錯誤、49 警告）、型別、建置及 1,359 項單元測試通過。
 - [ ] 已補整合測試，核對兩個景點的預覽與寫入後 REST 讀回。本機缺少 .env，環境中的 WANDERLOG_COOKIE 未通過格式驗證，待使用 MCP Development Test 實測。
 
 ### 後續批次

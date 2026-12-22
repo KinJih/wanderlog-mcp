@@ -143,7 +143,7 @@ function resolveCandidates(trip: TripPlan, body: string, exact = false): PlaceRe
     exact ? matchPlaceName(trip, ref, "exact") : findByLeftSide(trip, ref);
   const inList = splitInList(trip, body);
   if (inList) {
-    const filtered = find(inList.left).filter((c) => c.section.id === inList.section.id);
+    const filtered = find(inList.left).filter((c) => c.section === inList.section);
     if (filtered.length > 0) return filtered;
     // A place literally named "Pizza in Napoli" must still resolve when the trip
     // also has a "Napoli" list that doesn't contain it.
