@@ -90,6 +90,13 @@ describe("custom-section MCP tool metadata", () => {
   it("publishes trip editing and member tools with required selectors", async () => {
     const { tools } = await client.listTools();
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
+    expect(byName.get("wanderlog_batch_annotate_places")?.inputSchema).toMatchObject({
+      required: ["trip_key", "edits"],
+      properties: {
+        preview: { type: "boolean" },
+        edits: { type: "array", minItems: 1, maxItems: 50, items: { required: ["place"] } },
+      },
+    });
     expect(byName.get("wanderlog_remove_payment")?.inputSchema.properties).toMatchObject({
       candidate_page: { type: "integer" },
       paid_at: { type: "string" },

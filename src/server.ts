@@ -98,6 +98,8 @@ import {
 import { addExpense, addExpenseDescription, addExpenseInputSchema } from "./tools/add-expense.js";
 import {
   annotatePlace,
+  batchAnnotatePlaces,
+  batchAnnotatePlacesInputSchema,
   annotatePlaceDescription,
   annotatePlaceInputSchema,
 } from "./tools/annotate-place.js";
@@ -332,6 +334,7 @@ of places. A complete itinerary uses these building blocks:
   5. wanderlog_add_expense — add estimated costs for meals, entrance fees, transport passes.
      Link each expense to its place for budget tracking.
   6. wanderlog_annotate_place — update place notes, times or duration_minutes.
+     Use wanderlog_batch_annotate_places for multiple visits, with preview: true to review first.
      Use append_note to add to a note someone already wrote instead of rewriting it.
   7. wanderlog_search_guides + wanderlog_get_guide — when the user wants inspiration ("give
      me an itinerary I can copy", "what guides exist for Vietnam"), call search_guides FIRST
@@ -807,6 +810,19 @@ export function buildServer(ctx: AppContext): McpServer {
       inputSchema: addChecklistInputSchema,
     },
     requireAuth(ctx, async (args) => addChecklist(ctx, args as Parameters<typeof addChecklist>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_batch_annotate_places",
+    {
+      title: "Preview or update multiple place visits",
+      description:
+        "Set times, durations and notes on 1–50 distinct existing visits in one write. Uses annotate_place references and timing rules. Set preview: true to review without writing. Invalid or ambiguous edits prevent the entire submission.",
+      inputSchema: batchAnnotatePlacesInputSchema,
+    },
+    requireAuth(ctx, async (args) =>
+      batchAnnotatePlaces(ctx, args as Parameters<typeof batchAnnotatePlaces>[1]),
+    ),
   );
 
   server.registerTool(

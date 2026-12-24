@@ -118,6 +118,7 @@ describe("MCP stdio server (smoke)", () => {
       "wanderlog_add_section",
       "wanderlog_add_transit",
       "wanderlog_annotate_place",
+      "wanderlog_batch_annotate_places",
       "wanderlog_backup_trip",
       "wanderlog_check_conflicts",
       "wanderlog_copy_block",

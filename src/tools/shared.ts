@@ -969,24 +969,17 @@ export function buildNoteAppendDelta(
   text: string,
 ): Array<Record<string, unknown>> {
   const before = normalizeNote(deltaPlainText(existing));
-  if (before.trim() === "") return buildNoteReplaceDelta(existing, text);
+  const hasEmbed = existing?.ops?.some((op) => typeof op.insert === "object" && op.insert !== null);
+  if (!hasEmbed && before.trim() === "") return buildNoteReplaceDelta(existing, text);
 
   const lastOp = existing?.ops?.at(-1);
   const keepsTerminator = typeof lastOp?.insert === "string" && lastOp.insert.endsWith("\n");
   const length = quillLength(existing);
   const ops: DeltaOp[] = [{ retain: keepsTerminator ? length - 1 : length }];
-  const separator = appendSeparator(before, text);
+  const separator = before ? appendSeparator(before, text) : "";
   ops.push(...markdownToDelta(`${separator}${normalizeNote(text)}`, { blocks: false }));
   if (!keepsTerminator) ops.push({ insert: "\n" });
   return ops;
-}
-
-/** Plain text a note has after buildNoteAppendDelta. */
-export function appendedNotePlainText(existing: QuillDelta | undefined, text: string): string {
-  const before = normalizeNote(deltaPlainText(existing));
-  const added = deltaPlainText(markdownToDelta(normalizeNote(text), { blocks: false }));
-  if (before.trim() === "") return normalizeNote(deltaPlainText(markdownToDelta(text)));
-  return `${before}${appendSeparator(before, text)}${added}`;
 }
 
 function appendSeparator(before: string, text: string): string {
