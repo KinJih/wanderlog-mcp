@@ -19,7 +19,7 @@ import {
   sectionLabel,
   NOTE_REF_HINT,
 } from "./block-ref.js";
-import { generateBlockId, submitOp, isSystemSection } from "./shared.js";
+import { createIdAllocator, submitOp, isSystemSection } from "./shared.js";
 import { resolveOrganizationTarget } from "./organization-shared.js";
 import { findBlocksById } from "./bookings-shared.js";
 
@@ -104,27 +104,7 @@ function plan(trip: TripPlan, args: DayArgs | BlockArgs): { blocks: Block[]; tar
 }
 
 function cloneBlocks(trip: TripPlan, source: Block[]) {
-  const used = new Set<number>();
-  for (const expense of trip.itinerary.budget?.expenses ?? []) {
-    if (typeof expense.blockId === "number") used.add(expense.blockId);
-  }
-  for (const section of trip.itinerary.sections) {
-    used.add(section.id);
-    for (const b of section.blocks) {
-      used.add(b.id);
-      if (isChecklistBlock(b)) for (const item of b.items) used.add(item.id);
-    }
-  }
-  const nextId = () => {
-    for (let attempt = 0; attempt < 100; attempt++) {
-      const id = generateBlockId();
-      if (!used.has(id)) {
-        used.add(id);
-        return id;
-      }
-    }
-    throw new WanderlogValidationError("Could not allocate independent IDs. No changes made.");
-  };
+  const nextId = createIdAllocator(trip);
   return source.map((block) => {
     const copy = structuredClone(block);
     if (isChecklistBlock(copy)) {

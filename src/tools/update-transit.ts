@@ -11,6 +11,7 @@ import {
   patchObject,
   requireBookingBlockId,
   setField,
+  validateLocalReversal,
 } from "./bookings-shared.js";
 import { isValidDate, resolveEndpointPlace, submitOp, validateChronology } from "./shared.js";
 
@@ -92,14 +93,7 @@ function validateSchedule(
   }
   if (!depart.date || !arrive.date) return;
   if (allowReversal) {
-    // Missing clocks bound what can be inferred from the dates alone.
-    const earliestDeparture = Date.parse(`${depart.date}T${depart.time ?? "00:00"}Z`);
-    const latestArrival = Date.parse(`${arrive.date}T${arrive.time ?? "23:59"}Z`);
-    if (earliestDeparture - latestArrival > 26 * 60 * 60 * 1000) {
-      throw new WanderlogValidationError(
-        "Local arrival cannot precede departure by more than 26 hours.",
-      );
-    }
+    validateLocalReversal(depart, arrive);
   } else if (arrive.date < depart.date) {
     throw new WanderlogValidationError(
       `${end}_date (${arrive.date}) must be on or after ${start}_date (${depart.date}).`,

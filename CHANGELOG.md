@@ -9,6 +9,8 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - `wanderlog_batch_annotate_places` previews or applies notes and scheduling changes to up to 50 existing visits in a single submission.
+- The stdio server supports Codex Cloud HTTP Secrets for Wanderlog REST and ShareDB WebSocket authentication.
+- `wanderlog_batch_add_places` validates and appends multiple places in order. `wanderlog_shift_trip_dates` moves days and booking records together. Both preview by default and write only with `preview: false`.
 - `wanderlog_sort_day` sorts timed places within one day by local start time while preserving untimed positions and ties. Based on [upstream PR #112](https://github.com/shaikhspeare/wanderlog-mcp/pull/112).
 
 ### Fixed

@@ -24,6 +24,15 @@ describe("custom-section MCP tool metadata", () => {
   it("publishes lifecycle tools with explicit mutation annotations", async () => {
     const response = await client.listTools();
     const byName = new Map(response.tools.map((tool) => [tool.name, tool]));
+    for (const [name, field] of [
+      ["wanderlog_batch_add_places", "places"],
+      ["wanderlog_shift_trip_dates", "days"],
+    ] as const) {
+      expect(byName.get(name)?.inputSchema).toMatchObject({
+        required: ["trip_key", field],
+        properties: { preview: { type: "boolean" } },
+      });
+    }
 
     expect(byName.get("wanderlog_add_section")?.annotations).toMatchObject({
       readOnlyHint: false,

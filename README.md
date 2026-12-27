@@ -90,6 +90,7 @@ and a ryokan in Shinjuku."
 | `wanderlog_search_hotels`             | Search Wanderlog's hotel aggregator (airbnb/expedia/google/kayak) with per-vendor deal comparison               |
 | `wanderlog_copy_trip`                 | Create a separate Wanderlog trip with an optional new title                                                     |
 | `wanderlog_create_trip`               | Create a new trip with destination + date range                                                                 |
+| `wanderlog_batch_add_places`          | Preview or append multiple places in input order                                                                |
 | `wanderlog_add_place`                 | Add a place to a specific day or general list, appended or placed before/after a block or at a position         |
 | `wanderlog_add_note`                  | Add a note (transit tips, booking info, local advice), appended or placed before/after a block or at a position |
 | `wanderlog_edit_note`                 | Find-and-replace in notes, place annotations, and checklists. Filter by day, section, checklist, or target.     |
@@ -127,6 +128,7 @@ and a ryokan in Shinjuku."
 | `wanderlog_sort_day`                  | Sort timed places on one day by local start time, leaving other blocks in place                                 |
 | `wanderlog_reorder_places`            | Reorder places within one list or itinerary day using explicit 1-based positions                                |
 | `wanderlog_reorder_sections`          | Reorder custom lists using 1-based positions                                                                    |
+| `wanderlog_shift_trip_dates`          | Move the itinerary and booking records by a signed number of calendar days                                      |
 | `wanderlog_update_trip_dates`         | Change a trip's date range                                                                                      |
 | `wanderlog_rename_day`                | Rename a day's heading (e.g. `"Barcelona"` → `"Arrival — Feria de Abril"`)                                      |
 | `wanderlog_rename_trip`               | Rename a trip (1 to 200 characters)                                                                             |
@@ -137,6 +139,33 @@ and a ryokan in Shinjuku."
 | `wanderlog_add_journal`               | Add a journal stop: a place + date/time + text entry                                                            |
 | `wanderlog_edit_journal`              | Edit a journal stop's title, text, or date/time (or the journal summary)                                        |
 | `wanderlog_remove_journal`            | Remove a journal stop by title (with an optional date filter)                                                   |
+
+### Batch additions and date shifts
+
+Both tools default to `preview: true`. Review the changes, then repeat with `preview: false` to validate the current trip and submit one operation. A preview does not reserve the trip version. For stable place selection, use the returned IDs.
+
+If another editor changes the trip during submission, the tools check the saved destinations and contents or the full set of shifted dates and bookings. If a tool reports that Wanderlog saved a change but verification failed, read the trip before retrying. Repeating the request can duplicate places or shift the dates twice.
+
+- `wanderlog_batch_add_places` takes a nonempty `places` array. Supply exactly one of `place_id` or `place` per item. A name must have exactly one search result. Omit `day` to append to Places to visit. Times use local HH:mm. Set `overnight: true` for a visit ending after midnight. An ambiguous or invalid item stops the entire batch.
+
+```json
+{
+  "trip_key": "YOUR_TRIP",
+  "places": [
+    {
+      "place_id": "FIRST_ID",
+      "day": "day 1",
+      "start_time": "09:00",
+      "end_time": "10:30",
+      "note": "Use the north entrance"
+    },
+    { "place_id": "SECOND_ID", "day": "2028-02-29" }
+  ],
+  "preview": true
+}
+```
+
+- `wanderlog_shift_trip_dates` with `{"trip_key":"YOUR_TRIP","days":-2}` previews moving the trip two days earlier. Positive integers move it later. It preserves day contents and local times, moving existing dates on hotel, flight, train, bus, ferry and rental car records. Missing booking dates stay unset. **Actual reservations are unchanged.** Expenses and journal entries are untouched.
 
 ### Sharing and managing access
 
@@ -380,6 +409,12 @@ Ask your agent: _"What trips do I have in Wanderlog?"_
 It should call `wanderlog_list_trips` and return your account's trips. If it fails, see [Troubleshooting](#troubleshooting) below.
 
 ## Configuration
+
+### Codex Cloud HTTP Secrets
+
+For the stdio server, bind an HTTP Secret to `WANDERLOG_COOKIE` and allow `wanderlog.com`. Store only the browser's **connect.sid value** in the vault, without the `connect.sid=` prefix. The server adds the prefix and passes the Cloud marker unchanged to the proxy for REST and WebSocket requests. Use Node.js 24.14+ with the Cloud HTTPS proxy enabled. In this mode the server enables Node's process-wide environment proxy support. Keep the marker out of MCP client authorization headers and local files.
+
+### WebSocket timeout
 
 Set `WANDERLOG_WS_TIMEOUT_MS` in the server environment to change the timeout for each WebSocket handshake, subscription, and submit acknowledgement. The default is 30,000 ms. For a large trip that takes several minutes to subscribe, try `300000`. Values must be decimal integers from 1 through 600000 ms (10 minutes). An invalid value stops startup with a configuration error.
 

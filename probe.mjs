@@ -1,10 +1,12 @@
 import WebSocket from "ws";
 
-const cookie = process.env.WANDERLOG_COOKIE;
+import { loadConfig } from "./src/config.ts";
+
+const { cookieHeader, wsAgent } = loadConfig();
 const tripKey = process.env.WANDERLOG_TRIP_KEY;
 
-if (!cookie || !tripKey) {
-  console.error("missing WANDERLOG_COOKIE or WANDERLOG_TRIP_KEY in env");
+if (!tripKey) {
+  console.error("missing WANDERLOG_TRIP_KEY in env");
   process.exit(1);
 }
 
@@ -13,8 +15,9 @@ const url = `wss://wanderlog.com/api/tripPlans/wsOverall/${tripKey}?clientSchema
 console.log(`[probe] connecting to ${url}`);
 
 const ws = new WebSocket(url, {
+  agent: wsAgent,
   headers: {
-    Cookie: cookie,
+    Cookie: cookieHeader,
     Origin: "https://wanderlog.com",
     "User-Agent":
       "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36",

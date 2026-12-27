@@ -40,7 +40,7 @@
   "scripts": {
     "build": "tsc",
     "dev": "tsx --env-file=.env src/index.ts",
-    "probe": "node --env-file=.env probe.mjs",
+    "probe": "node --env-file-if-exists=.env --import tsx probe.mjs",
     "test": "vitest run tests/unit",
     "test:watch": "vitest tests/unit",
     "test:integration": "node --env-file=.env ./node_modules/vitest/vitest.mjs run tests/integration",
