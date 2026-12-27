@@ -43,7 +43,7 @@ const sectionSchema = z.looseObject({
   type: z.string(),
   mode: z.string(),
   heading: z.string(),
-  date: z.string().nullable(),
+  date: z.string().nullish(),
   blocks: z.array(z.looseObject({ id: z.number().int(), type: z.string() })),
 });
 const snapshotSchema = z.strictObject({
@@ -53,7 +53,7 @@ const snapshotSchema = z.strictObject({
   schemaVersion: z.number().int(),
   startDate: z.string(),
   endDate: z.string(),
-  sections: z.array(sectionSchema),
+  sections: z.array(sectionSchema.refine((s) => s.mode !== "dayPlan" || s.date !== undefined)),
 });
 const archiveSchema = z.strictObject({ snapshot: snapshotSchema, sha256: z.string() });
 type Snapshot = z.infer<typeof snapshotSchema>;
@@ -76,7 +76,7 @@ const sensitiveText =
 
 // Keep the archive free of transport state and reject recognizable credentials
 // in itinerary content. Refuse the backup rather than silently losing data.
-function assertCredentialFree(ctx: AppContext, value: unknown, trip?: TripPlan) {
+export function assertCredentialFree(ctx: AppContext, value: unknown, trip?: TripPlan) {
   // A full Cookie header can include preferences like lang=en or flag=1.
   // Match the complete header and authentication values, not every preference.
   const secrets = [trip?.key, trip?.editKey, trip?.viewKey, trip?.suggestKey];
@@ -171,7 +171,7 @@ export async function saveBackup(ctx: AppContext, trip: TripPlan, tripVersion: n
   return { backup_id: backupId, path, sections: snapshot.sections.length };
 }
 
-async function loadBackup(ctx: AppContext, id: string) {
+export async function loadBackup(ctx: AppContext, id: string) {
   const parsedId = restoreTripInputSchema.backup_id.safeParse(id);
   if (!parsedId.success) throw new WanderlogValidationError("Invalid backup ID.");
   const { dir, path } = backupPath(ctx, parsedId.data);
@@ -222,7 +222,10 @@ const previewKey = randomBytes(32);
 
 // Address existing sections and blocks by identity so JSON0 can transform
 // unrelated concurrent inserts and edits independently of this restore.
-function planRestore(currentTrip: TripPlan, replacement: Section[]) {
+export function planRestore(
+  currentTrip: TripPlan,
+  replacement: Pick<Section, "id" | "type" | "blocks">[],
+) {
   const previous = currentTrip.itinerary.sections;
   for (const { blocks } of [...previous, ...replacement]) {
     if (new Set(blocks.map((block) => block.id)).size !== blocks.length) {
@@ -354,7 +357,7 @@ export async function restoreTrip(
       }
       assertCredentialFree(ctx, backup, current);
       const previous = current.itinerary.sections;
-      const replacement: Section[] = backup.sections;
+      const replacement: Pick<Section, "id" | "type" | "blocks">[] = backup.sections;
       const version = entry.version;
       if (!entry.client.isSubscribed || entry.client.version !== version) {
         throw new WanderlogValidationError(

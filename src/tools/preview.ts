@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { orderedKeys } from "../ordered-keys.js";
 import type { AppContext } from "../context.js";
 import { WanderlogValidationError } from "../errors.js";
 import { applyOp, type Json0Op } from "../ot/apply.js";
@@ -33,7 +34,7 @@ export function trackGeneratedId(id: number): number {
 }
 
 function hash(value: unknown): string {
-  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  return createHash("sha256").update(JSON.stringify(value, orderedKeys)).digest("hex");
 }
 
 function stale(): never {
@@ -129,7 +130,7 @@ export function previewTransaction(tripKey: string, before: TripPlan, version: n
           return "<new>";
         if (field === "paidAt" && ops.some((op) => "li" in op || "oi" in op))
           return "<payment time>";
-        return value;
+        return orderedKeys(field, value);
       });
       request.digest = hash([request.intent, tripKey, version, before, plan]);
       if (!request.preview) {

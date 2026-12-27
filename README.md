@@ -64,6 +64,10 @@ and a ryokan in Shinjuku."
 | Tool                                  | What it does                                                                                                    |
 | ------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | `wanderlog_list_trips`                | List trips in your account                                                                                      |
+| `wanderlog_copy_between_trips`        | Preview or copy places, custom lists and day contents to another trip                                           |
+| `wanderlog_diff_backup`               | Compare a saved itinerary with the current trip or a second backup                                              |
+| `wanderlog_list_operations`           | Find recent reversible operations for this trip and account                                                     |
+| `wanderlog_undo_operation`            | Preview and reverse one recorded operation after making a safety backup                                         |
 | `wanderlog_backup_trip`               | Save an account-specific local backup of itinerary sections and blocks                                          |
 | `wanderlog_restore_trip`              | Preview changes, then restore the same trip with explicit approval                                              |
 | `wanderlog_check_conflicts`           | Check a trip or one day for overlapping visits, invalid times, and booking date conflicts                       |
@@ -221,6 +225,14 @@ Both photos and attachments support moving and removing. Refresh can bring back 
 - To edit a rental car, pass `rental: "#1"` and the changed fields, e.g. `dropoff_time: "17:00"`, to `wanderlog_update_car_rental`. Count only rental cars in the full trip. An exact location, route (`Airport -> Downtown`) or `id:<id>` also works. An empty confirmation number clears it. This only changes the itinerary record. Contact the provider to change a reservation.
 
 Hotel and transit edits use separate indices in listing order across the full trip. Use `#2` for a hotel marked `[hotel #2]` in `wanderlog_get_trip`. For transit, count from the full trip listing because a day-filtered view can omit earlier bookings. A bare number can also match an exact name. Ambiguity and not-found errors list every booking of that type with its index where available. Hotels hidden from the trip listing require a usable `id:<id>` and have no index.
+
+### Copying to another trip and reviewing changes
+
+For `wanderlog_copy_between_trips`, use the destination as `trip_key` and the read-only source as `source_trip_key`. Map days or lists with `items`, for example `[{"source_day":"day 2","target_day":"day 1"},{"source_section":"Museums","new_section":"Art"}]`. Select one place with `place_ref`. Review the preview, then repeat with `preview: false` and `preview_token`. Unsupported bookings cause the whole request to fail. Copies retain media references, attribute copied content to the current user and clear votes. Expenses are excluded.
+
+Use `wanderlog_diff_backup` with `trip_key` and `backup_id` for changes since a backup. Add `compare_backup_id` to compare two snapshots of the same trip. The report matches sections and blocks by ID and lists changed fields without exposing private values.
+
+Use `wanderlog_list_operations` to find an `operation_id` for an acknowledged section or block edit, including a batch. Pass it with `trip_key` to `wanderlog_undo_operation`. Preview first, then approve with `preview: false` and the returned `preview_token`. Undo saves a safety backup before submitting. It rejects structural changes or edits to affected items. History expires after one hour or on restart and is limited to 100 records and 4 MiB per process. Unsupported edits, unverified submissions and records containing suspected credentials are omitted.
 
 ### Backing up and restoring an itinerary
 

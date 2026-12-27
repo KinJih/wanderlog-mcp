@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Copy places, lists and days between trips with a preview and new IDs.
+- Compare local itinerary backups, list recent edits and undo a recorded operation with a safety backup.
+
 - Schedule checks now report short travel gaps and weekly opening-hour conflicts, including overnight intervals.
 - Added optional preview and one-use approval tokens for trip edits, including bookings, places, sections and dates.
 
