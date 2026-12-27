@@ -140,6 +140,12 @@ and a ryokan in Shinjuku."
 | `wanderlog_edit_journal`              | Edit a journal stop's title, text, or date/time (or the journal summary)                                        |
 | `wanderlog_remove_journal`            | Remove a journal stop by title (with an optional date filter)                                                   |
 
+### Check a schedule and preview edits
+
+Use `wanderlog_check_conflicts` with a trip key and optionally a day. It compares gaps between timed visits with estimated travel times and checks weekly opening intervals, including breaks and overnight hours. Check holidays, local time zones and live traffic separately. Missing or unrecognized data is skipped. One check can fetch trip resources once and make up to four directions and four place detail calls beyond the trip read.
+
+For tools exposing both `preview` and `preview_token`, set `preview: true` to see a summary without saving. After approval, repeat the same inputs with `preview: false` and the returned token. A token is single-use and lasts up to ten minutes in the same server process (up to 256 pending previews). Preview again if the trip or resolved changes differ. Omitting both controls keeps the original immediate write behavior. This covers place, list, day, booking, mode, budget, journal and checklist edits. REST actions such as creating or sharing trips have no such preview. Restore and batch tools retain their separate controls.
+
 ### Batch additions and date shifts
 
 Both tools default to `preview: true`. Review the changes, then repeat with `preview: false` to validate the current trip and submit one operation. A preview does not reserve the trip version. For stable place selection, use the returned IDs.

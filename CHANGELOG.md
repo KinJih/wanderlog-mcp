@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Schedule checks now report short travel gaps and weekly opening-hour conflicts, including overnight intervals.
+- Added optional preview and one-use approval tokens for trip edits, including bookings, places, sections and dates.
+
 - `wanderlog_batch_annotate_places` previews or applies notes and scheduling changes to up to 50 existing visits in a single submission.
 - The stdio server supports Codex Cloud HTTP Secrets for Wanderlog REST and ShareDB WebSocket authentication.
 - `wanderlog_batch_add_places` validates and appends multiple places in order. `wanderlog_shift_trip_dates` moves days and booking records together. Both preview by default and write only with `preview: false`.

@@ -387,6 +387,48 @@ JOURNALING (a trip's travelogue of places the user actually visited):
     wanderlog_edit_journal can also set the trip-level journal summary via new_summary.
 `.trim();
 
+import { z } from "zod";
+import { runWithPreview } from "./tools/preview.js";
+
+function registerMutation(
+  server: McpServer,
+  ctx: AppContext,
+  name: string,
+  config: {
+    title: string;
+    description: string;
+    annotations?: Record<string, boolean>;
+    inputSchema: z.ZodRawShape | z.ZodObject;
+  },
+  handler: ToolHandler,
+) {
+  const shape =
+    config.inputSchema instanceof z.ZodObject ? config.inputSchema.shape : config.inputSchema;
+  const inputSchema = z.strictObject({
+    ...shape,
+    preview: z
+      .boolean()
+      .optional()
+      .describe("Set true to review changes without writing. Omit for immediate execution."),
+    preview_token: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional()
+      .describe(
+        "After approval, repeat the same arguments with this token and preview false to reject stale changes.",
+      ),
+  });
+  server.registerTool(
+    name,
+    { ...config, inputSchema },
+    requireAuth(ctx, async (args) => {
+      const { preview, preview_token, ...input } = args;
+      if (preview === undefined && preview_token === undefined) return handler(input);
+      return runWithPreview(ctx, name, args, () => handler(input));
+    }),
+  );
+}
+
 export function buildServer(ctx: AppContext): McpServer {
   const server = new McpServer(
     { name: "wanderlog-mcp", version: VERSION },
@@ -426,7 +468,9 @@ export function buildServer(ctx: AppContext): McpServer {
     ),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_set_travel_mode",
     {
       title: "Set the travel mode to a stop",
@@ -470,7 +514,7 @@ export function buildServer(ctx: AppContext): McpServer {
     {
       title: "Invite one trip editor",
       description: inviteCollaboratorDescription,
-      inputSchema: inviteCollaboratorInputSchema,
+      inputSchema: z.strictObject(inviteCollaboratorInputSchema),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     },
     requireAuth(ctx, async (args) =>
@@ -483,7 +527,7 @@ export function buildServer(ctx: AppContext): McpServer {
     {
       title: "Remove a trip editor",
       description: removeCollaboratorDescription,
-      inputSchema: removeCollaboratorInputSchema,
+      inputSchema: z.strictObject(removeCollaboratorInputSchema),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     },
     requireAuth(ctx, async (args) =>
@@ -496,7 +540,7 @@ export function buildServer(ctx: AppContext): McpServer {
     {
       title: "Choose view link permissions",
       description: getViewLinkDescription,
-      inputSchema: getViewLinkInputSchema,
+      inputSchema: z.strictObject(getViewLinkInputSchema),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
     requireAuth(ctx, async (args) => getViewLink(ctx, args as Parameters<typeof getViewLink>[1])),
@@ -515,7 +559,9 @@ export function buildServer(ctx: AppContext): McpServer {
     ),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_update_trip_media",
     {
       title: "Manage itinerary photos and attachments",
@@ -528,7 +574,9 @@ export function buildServer(ctx: AppContext): McpServer {
     ),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_remove_booking",
     {
       title: "Remove an itinerary booking",
@@ -546,13 +594,15 @@ export function buildServer(ctx: AppContext): McpServer {
     {
       title: "Duplicate a Wanderlog trip",
       description: copyTripDescription,
-      inputSchema: copyTripInputSchema,
+      inputSchema: z.strictObject(copyTripInputSchema),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
     requireAuth(ctx, async (args) => copyTrip(ctx, args as Parameters<typeof copyTrip>[1])),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_copy_block",
     {
       title: "Copy a place or note",
@@ -563,7 +613,9 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) => copyBlock(ctx, args as Parameters<typeof copyBlock>[1])),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_copy_day",
     {
       title: "Copy a day’s itinerary",
@@ -579,7 +631,7 @@ export function buildServer(ctx: AppContext): McpServer {
     {
       title: "Back up a Wanderlog itinerary",
       description: backupTripDescription,
-      inputSchema: backupTripInputSchema,
+      inputSchema: z.strictObject(backupTripInputSchema),
     },
     requireAuth(ctx, async (args) => backupTrip(ctx, args as Parameters<typeof backupTrip>[1])),
   );
@@ -589,13 +641,15 @@ export function buildServer(ctx: AppContext): McpServer {
     {
       title: "Restore a Wanderlog itinerary",
       description: restoreTripDescription,
-      inputSchema: restoreTripInputSchema,
+      inputSchema: z.strictObject(restoreTripInputSchema),
       annotations: { destructiveHint: true },
     },
     requireAuth(ctx, async (args) => restoreTrip(ctx, args as Parameters<typeof restoreTrip>[1])),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_set_section_style",
     {
       title: "Set section markers",
@@ -613,7 +667,9 @@ export function buildServer(ctx: AppContext): McpServer {
     ),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_add_payment",
     {
       title: "Record a repayment",
@@ -629,7 +685,9 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) => addPayment(ctx, args as Parameters<typeof addPayment>[1])),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_remove_payment",
     {
       title: "Remove a repayment",
@@ -647,7 +705,9 @@ export function buildServer(ctx: AppContext): McpServer {
     ),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_set_simplify_debt",
     {
       title: "Set debt simplification",
@@ -749,7 +809,7 @@ export function buildServer(ctx: AppContext): McpServer {
     {
       title: "Search hotels for a destination",
       description: searchHotelsDescription,
-      inputSchema: searchHotelsInputSchema,
+      inputSchema: z.strictObject(searchHotelsInputSchema),
     },
     requireAuth(ctx, async (args) => searchHotels(ctx, args as Parameters<typeof searchHotels>[1])),
   );
@@ -759,7 +819,7 @@ export function buildServer(ctx: AppContext): McpServer {
     {
       title: "Create a Wanderlog trip",
       description: createTripDescription,
-      inputSchema: createTripInputSchema,
+      inputSchema: z.strictObject(createTripInputSchema),
     },
     requireAuth(ctx, async (args) => createTrip(ctx, args as Parameters<typeof createTrip>[1])),
   );
@@ -802,7 +862,9 @@ export function buildServer(ctx: AppContext): McpServer {
     ),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_add_place",
     {
       title: "Add a place to a Wanderlog trip",
@@ -812,7 +874,9 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) => addPlace(ctx, args as Parameters<typeof addPlace>[1])),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_add_hotel",
     {
       title: "Add a hotel booking to a Wanderlog trip",
@@ -822,7 +886,9 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) => addHotel(ctx, args as Parameters<typeof addHotel>[1])),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_update_hotel",
     {
       title: "Update a hotel booking in a Wanderlog trip",
@@ -832,7 +898,9 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) => updateHotel(ctx, args as Parameters<typeof updateHotel>[1])),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_add_note",
     {
       title: "Add a note to a Wanderlog trip",
@@ -842,7 +910,9 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) => addNote(ctx, args as Parameters<typeof addNote>[1])),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_add_checklist",
     {
       title: "Add a checklist to a Wanderlog trip",
@@ -865,7 +935,9 @@ export function buildServer(ctx: AppContext): McpServer {
     ),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_annotate_place",
     {
       title: "Update a place with notes, times, or both",
@@ -877,7 +949,9 @@ export function buildServer(ctx: AppContext): McpServer {
     ),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_set_budget",
     {
       title: "Set the trip budget limit",
@@ -900,7 +974,9 @@ export function buildServer(ctx: AppContext): McpServer {
     ),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_add_expense",
     {
       title: "Add a budget expense to a Wanderlog trip",
@@ -920,7 +996,9 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) => listExpenses(ctx, args as Parameters<typeof listExpenses>[1])),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_remove_expense",
     {
       title: "Remove a budget expense from a Wanderlog trip",
@@ -932,7 +1010,9 @@ export function buildServer(ctx: AppContext): McpServer {
     ),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_edit_expense",
     {
       title: "Edit a budget expense on a Wanderlog trip",
@@ -942,7 +1022,9 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) => editExpense(ctx, args as Parameters<typeof editExpense>[1])),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_remove_place",
     {
       title: "Remove a place from a Wanderlog trip",
@@ -952,7 +1034,9 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) => removePlace(ctx, args as Parameters<typeof removePlace>[1])),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_move_block",
     {
       title: "Reorder a block or move a note between days",
@@ -962,7 +1046,9 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) => moveBlock(ctx, args as Parameters<typeof moveBlock>[1])),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_edit_note",
     {
       title: "Edit note content in a Wanderlog trip",
@@ -972,7 +1058,9 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) => editNote(ctx, args as Parameters<typeof editNote>[1])),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_set_checklist_item",
     {
       title: "Tick or untick a checklist item in a Wanderlog trip",
@@ -984,7 +1072,9 @@ export function buildServer(ctx: AppContext): McpServer {
     ),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_add_checklist_item",
     {
       title: "Add items to an existing checklist in a Wanderlog trip",
@@ -996,7 +1086,9 @@ export function buildServer(ctx: AppContext): McpServer {
     ),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_edit_checklist_item",
     {
       title: "Replace checklist item text",
@@ -1009,7 +1101,9 @@ export function buildServer(ctx: AppContext): McpServer {
     ),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_remove_checklist_item",
     {
       title: "Remove one checklist item",
@@ -1022,7 +1116,9 @@ export function buildServer(ctx: AppContext): McpServer {
     ),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_reorder_checklist_items",
     {
       title: "Move an item within a checklist",
@@ -1035,7 +1131,9 @@ export function buildServer(ctx: AppContext): McpServer {
     ),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_remove_checklist",
     {
       title: "Remove an entire checklist from a Wanderlog trip",
@@ -1047,7 +1145,9 @@ export function buildServer(ctx: AppContext): McpServer {
     ),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_remove_note",
     {
       title: "Remove a note from a Wanderlog trip",
@@ -1057,7 +1157,9 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) => removeNote(ctx, args as Parameters<typeof removeNote>[1])),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_update_trip_dates",
     {
       title: "Update a Wanderlog trip's date range",
@@ -1069,7 +1171,9 @@ export function buildServer(ctx: AppContext): McpServer {
     ),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_rename_trip",
     {
       title: "Rename a Wanderlog trip",
@@ -1079,7 +1183,9 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) => renameTrip(ctx, args as Parameters<typeof renameTrip>[1])),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_rename_day",
     {
       title: "Rename a day heading in a Wanderlog trip",
@@ -1099,7 +1205,9 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) => listJournal(ctx, args as Parameters<typeof listJournal>[1])),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_add_journal",
     {
       title: "Add a journal stop to a Wanderlog trip",
@@ -1109,7 +1217,9 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) => addJournal(ctx, args as Parameters<typeof addJournal>[1])),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_edit_journal",
     {
       title: "Edit a journal stop or summary in a Wanderlog trip",
@@ -1119,7 +1229,9 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) => editJournal(ctx, args as Parameters<typeof editJournal>[1])),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_remove_journal",
     {
       title: "Remove a journal stop from a Wanderlog trip",
@@ -1131,7 +1243,9 @@ export function buildServer(ctx: AppContext): McpServer {
     ),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_add_section",
     {
       title: "Add a custom section to a Wanderlog trip",
@@ -1147,7 +1261,9 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) => addSection(ctx, args as Parameters<typeof addSection>[1])),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_update_section",
     {
       title: "Rename a custom section in a Wanderlog trip",
@@ -1165,7 +1281,9 @@ export function buildServer(ctx: AppContext): McpServer {
     ),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_delete_section",
     {
       title: "Delete a custom section from a Wanderlog trip",
@@ -1183,7 +1301,9 @@ export function buildServer(ctx: AppContext): McpServer {
     ),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_move_place",
     {
       title: "Move a place to another list or day",
@@ -1199,7 +1319,9 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) => movePlace(ctx, args as Parameters<typeof movePlace>[1])),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_reorder_places",
     {
       title: "Reorder places within a list or day",
@@ -1217,7 +1339,9 @@ export function buildServer(ctx: AppContext): McpServer {
     ),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_sort_day",
     {
       title: "Sort a day by start time",
@@ -1233,7 +1357,9 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) => sortDay(ctx, args as Parameters<typeof sortDay>[1])),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_reorder_sections",
     {
       title: "Reorder custom lists",
@@ -1251,7 +1377,9 @@ export function buildServer(ctx: AppContext): McpServer {
     ),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_add_transit",
     {
       title: "Add a ferry, bus, or train leg",
@@ -1261,7 +1389,9 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) => addTransit(ctx, args as Parameters<typeof addTransit>[1])),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_update_transit",
     {
       title: "Update a ferry, bus, or train leg",
@@ -1273,7 +1403,9 @@ export function buildServer(ctx: AppContext): McpServer {
     ),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_add_car_rental",
     {
       title: "Add a rental car",
@@ -1283,7 +1415,9 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) => addCarRental(ctx, args as Parameters<typeof addCarRental>[1])),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_update_car_rental",
     {
       title: "Update a rental car in the itinerary",
@@ -1296,7 +1430,9 @@ export function buildServer(ctx: AppContext): McpServer {
     ),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_add_flight",
     {
       title: "Add a flight",
@@ -1322,7 +1458,9 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) => getBlockJson(ctx, args as Parameters<typeof getBlockJson>[1])),
   );
 
-  server.registerTool(
+  registerMutation(
+    server,
+    ctx,
     "wanderlog_edit_flight",
     {
       title: "Edit an itinerary flight and booking details",

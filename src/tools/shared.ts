@@ -1,3 +1,4 @@
+import { previewTransaction, trackGeneratedId } from "./preview.js";
 import type { AppContext } from "../context.js";
 import type { CacheEntry } from "../cache/trip-cache.js";
 import { WanderlogError, WanderlogValidationError } from "../errors.js";
@@ -68,6 +69,10 @@ export async function submitOp<T>(
 ): Promise<T> {
   return withSubmitLock(tripKey, async () => {
     let currentEntry = await ctx.tripCache.getEntry(tripKey);
+    const live = currentEntry;
+    const version = live.version;
+    const transaction = previewTransaction(tripKey, live.snapshot, version);
+    if (transaction?.preview) currentEntry = { ...live, snapshot: structuredClone(live.snapshot) };
     const entry = new Proxy(currentEntry, {
       get: (_initialEntry, property) => Reflect.get(currentEntry, property),
     });
@@ -78,6 +83,16 @@ export async function submitOp<T>(
       ops: Json0Op[],
       _options?: RefreshSubmitOptions,
     ): Promise<void | TripPlan> {
+      if (transaction) {
+        if (live.version !== version || client.version !== version || !client.isSubscribed) {
+          throw new WanderlogValidationError("Trip changed. Preview again before saving.");
+        }
+        const simulated = transaction.plan(ops);
+        if (simulated) {
+          currentEntry.snapshot = simulated;
+          return _options?.refreshOnVersionChange ? simulated : undefined;
+        }
+      }
       const submittedVersion = client.version;
       try {
         if (!client.isSubscribed) {
@@ -178,7 +193,7 @@ async function submitWithRateLimitRetry(
 
 /** Wanderlog block IDs are 9-digit numeric. Sections use the same format. */
 export function generateBlockId(): number {
-  return Math.floor(Math.random() * 1_000_000_000);
+  return trackGeneratedId(Math.floor(Math.random() * 1_000_000_000));
 }
 
 export function createIdAllocator(trip: TripPlan) {
