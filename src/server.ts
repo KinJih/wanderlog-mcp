@@ -2,6 +2,22 @@
 // Adapted from lgf2111/wanderlog-mcp commit f8f23d3 (MIT).
 // Adapted from lgf2111/wanderlog-mcp commit 796ee53 (MIT).
 // Booking editor registration adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
+import {
+  copyBetweenTrips,
+  copyBetweenTripsDescription,
+  copyBetweenTripsInputSchema,
+} from "./tools/copy-between-trips.js";
+import { diffBackup, diffBackupDescription, diffBackupInputSchema } from "./tools/diff-backup.js";
+import {
+  listOperations,
+  listOperationsDescription,
+  listOperationsInputSchema,
+} from "./tools/operations.js";
+import {
+  undoOperation,
+  undoOperationDescription,
+  undoOperationInputSchema,
+} from "./tools/operations.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   removeBooking,
@@ -624,6 +640,76 @@ export function buildServer(ctx: AppContext): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
     },
     requireAuth(ctx, async (args) => copyDay(ctx, args as Parameters<typeof copyDay>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_copy_between_trips",
+    {
+      title: "Copy places and lists between trips",
+      description: copyBetweenTripsDescription,
+      inputSchema: copyBetweenTripsInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+    },
+    requireAuth(ctx, async (args) =>
+      copyBetweenTrips(ctx, args as Parameters<typeof copyBetweenTrips>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_diff_backup",
+    {
+      title: "Compare itinerary backups",
+      description: diffBackupDescription,
+      inputSchema: z.strictObject(diffBackupInputSchema),
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    requireAuth(ctx, async (args) => diffBackup(ctx, args as Parameters<typeof diffBackup>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_list_operations",
+    {
+      title: "List recent trip edits",
+      description: listOperationsDescription,
+      inputSchema: listOperationsInputSchema,
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    requireAuth(ctx, async (args) =>
+      listOperations(ctx, args as Parameters<typeof listOperations>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_undo_operation",
+    {
+      title: "Undo a recent trip edit",
+      description: undoOperationDescription,
+      inputSchema: undoOperationInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+    },
+    requireAuth(ctx, async (args) =>
+      undoOperation(ctx, args as Parameters<typeof undoOperation>[1]),
+    ),
   );
 
   server.registerTool(

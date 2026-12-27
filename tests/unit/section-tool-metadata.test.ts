@@ -208,3 +208,35 @@ it("rejects misspelled preview controls before authentication or mutation", asyn
     await server.close();
   }
 });
+
+it("publishes safe defaults and read-only metadata for history tools", async () => {
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const server = buildServer({} as AppContext);
+  const client = new Client({ name: "history-schema", version: "1" });
+  try {
+    await server.connect(a);
+    await client.connect(b);
+    const { tools } = await client.listTools();
+    for (const suffix of [
+      "diff_backup",
+      "list_operations",
+      "undo_operation",
+      "copy_between_trips",
+    ]) {
+      const tool = tools.find((t) => t.name === "wanderlog_" + suffix)!;
+      const readOnly = ["diff_backup", "list_operations"].includes(suffix);
+      expect(tool.annotations?.readOnlyHint).toBe(readOnly);
+      expect(tool.inputSchema.additionalProperties).toBe(false);
+      if (!readOnly) {
+        expect(tool.inputSchema.required).not.toContain("preview");
+        expect(tool.inputSchema.properties).toMatchObject({
+          preview: { type: "boolean" },
+          preview_token: { type: "string" },
+        });
+      }
+    }
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});

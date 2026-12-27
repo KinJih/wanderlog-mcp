@@ -1,3 +1,4 @@
+import { rememberOperation } from "./operations.js";
 import { previewTransaction, trackGeneratedId } from "./preview.js";
 import type { AppContext } from "../context.js";
 import type { CacheEntry } from "../cache/trip-cache.js";
@@ -55,6 +56,11 @@ async function withSubmitLock<T>(tripKey: string, fn: () => Promise<T>): Promise
  */
 type RefreshSubmitOptions = {
   refreshOnVersionChange: true;
+  /** After approval validation, before transport. Undo must not journal itself. */
+  prepareUndo?: () => Promise<void>;
+  onConfirmedRejection?: () => void;
+  /** Revalidate external dependencies after each rate-limit delay. */
+  beforeAttempt?: () => void;
   onVersionChange?: (snapshot: TripPlan) => Promise<void>;
 };
 type Submit = {
@@ -93,14 +99,23 @@ export async function submitOp<T>(
           return _options?.refreshOnVersionChange ? simulated : undefined;
         }
       }
+      if (_options?.prepareUndo) {
+        await _options.prepareUndo();
+        if (live.version !== version || client.version !== version || !client.isSubscribed) {
+          throw new WanderlogValidationError("Trip changed while preparing undo.");
+        }
+      }
+      const before = currentEntry.snapshot;
       const submittedVersion = client.version;
       try {
         if (!client.isSubscribed) {
           throw new WanderlogError(`Trip ${tripKey} is not subscribed`, "not_subscribed");
         }
-        await submitWithRateLimitRetry(client, ops);
+        await submitWithRateLimitRetry(client, ops, _options?.beforeAttempt);
       } catch (err) {
-        if (!isConfirmedNonApplication(err)) {
+        if (isConfirmedNonApplication(err)) {
+          _options?.onConfirmedRejection?.();
+        } else {
           ctx.tripCache.invalidate(tripKey);
           if (currentEntry.version !== submittedVersion && _options?.onVersionChange) {
             await _options.onVersionChange(currentEntry.snapshot);
@@ -120,6 +135,8 @@ export async function submitOp<T>(
           ctx.tripCache.invalidate(tripKey);
           throw err;
         }
+        if (!_options?.prepareUndo)
+          rememberOperation(ctx, before, entry.snapshot, client.version, ops);
         if (_options?.refreshOnVersionChange) return entry.snapshot;
         return;
       }
@@ -167,10 +184,12 @@ const RATE_LIMIT_RETRY_DELAYS_MS = [2_000, 4_000, 8_000];
 async function submitWithRateLimitRetry(
   client: { readonly version: number; submit(ops: Json0Op[]): Promise<void> },
   ops: Json0Op[],
+  beforeAttempt?: () => void,
 ): Promise<void> {
   const version = client.version;
   let attempt = 0;
   for (;;) {
+    beforeAttempt?.();
     try {
       await client.submit(ops);
       return;

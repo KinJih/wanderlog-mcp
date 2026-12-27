@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import { orderedKeys } from "../ordered-keys.js";
 import type { AppContext } from "../context.js";
 import type { Block, Section, TripPlan, ToolResult } from "../types.js";
 import { isPlaceBlock, isChecklistBlock, isTransitBlock, isRentalCarBlock } from "../types.js";
@@ -56,18 +57,6 @@ function mediaOf(block: Block) {
   )
     return undefined;
   return { photos: photos ?? [], attachments: attachments ?? [] };
-}
-// REST and ShareDB can serialize the same attachment properties in a different order.
-function orderedKeys(_key: string, value: unknown): unknown {
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    const item = value as Record<string, unknown>;
-    return Object.fromEntries(
-      Object.keys(item)
-        .sort()
-        .map((key) => [key, item[key]]),
-    );
-  }
-  return value;
 }
 function mediaTitle(block: Block) {
   return isChecklistBlock(block) ? `Checklist "${block.title || "Untitled"}"` : blockLabel(block);

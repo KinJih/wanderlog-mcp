@@ -453,3 +453,16 @@ it("supports archives created before tripVersion and omits confirmation for iden
     (await restoreTrip(ctx, { trip_key, backup_id, confirm: true, preview_token })).isError,
   ).toBeUndefined();
 });
+
+it("preserves omitted dates on undated live sections without accepting missing day dates", async () => {
+  const { ctx, entry } = setup();
+  const section = entry.snapshot.itinerary.sections[0]!;
+  section.mode = "placeList";
+  Reflect.deleteProperty(section, "date");
+  const backup = await createBackup(ctx);
+  const stored = JSON.parse(await readFile(backup.path, "utf8"));
+  expect(stored.snapshot.sections[0]).not.toHaveProperty("date");
+  expect((await preview(ctx, backup.backup_id)).preview_token).toBeUndefined();
+  section.mode = "dayPlan";
+  expect((await backupTrip(ctx, { trip_key })).isError).toBe(true);
+});
