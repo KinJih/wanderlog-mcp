@@ -6,6 +6,7 @@ import type { Json0Op } from "../ot/apply.js";
 import type { PlaceData } from "../types.js";
 import {
   buildPlaceBlock,
+  generateBlockId,
   findHotelsSection,
   findTripCenter,
   requireUserId,
@@ -104,7 +105,7 @@ export async function addHotel(
             {
               p: ["itinerary", "sections", sectionIndex],
               li: {
-                id: Math.floor(Math.random() * 1_000_000_000),
+                id: generateBlockId(),
                 type: "hotels",
                 mode: "placeList",
                 heading: "Hotels and lodging",

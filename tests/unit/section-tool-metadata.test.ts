@@ -172,3 +172,39 @@ describe("custom-section MCP tool metadata", () => {
     });
   });
 });
+
+it("rejects misspelled preview controls before authentication or mutation", async () => {
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  let attempted = false;
+  const server = buildServer({
+    rest: {
+      getUser: async () => {
+        attempted = true;
+        throw Error();
+      },
+    },
+  } as unknown as AppContext);
+  const client = new Client({ name: "preview-schema", version: "1" });
+  try {
+    await server.connect(a);
+    await client.connect(b);
+    const { tools } = await client.listTools();
+    const guarded = tools.filter(
+      (tool) => tool.inputSchema.properties?.preview_token && tool.inputSchema.properties.preview,
+    );
+    expect(guarded.length).toBeGreaterThanOrEqual(48);
+    for (const tool of guarded)
+      expect(tool.inputSchema.additionalProperties, tool.name).toBe(false);
+    for (const extra of [{ preveiw: true }, { preview: "true" }, { preview: true, other: 1 }]) {
+      const result = await client.callTool({
+        name: "wanderlog_rename_day",
+        arguments: { trip_key: "test", day: "day 1", heading: "new", ...extra },
+      });
+      expect(result.isError).toBe(true);
+    }
+    expect(attempted).toBe(false);
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});

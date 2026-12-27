@@ -1,4 +1,7 @@
 // Adapted from shaikhspeare/wanderlog-mcp PR #94 (Drakodelic, MIT)
+import { hoursConflict } from "./conflict-hours.js";
+import { modeSchema } from "./get-travel-times.js";
+import type { DistanceInfo, PlaceData, TripResources } from "../types.js";
 import { z } from "zod";
 import type { AppContext } from "../context.js";
 import { WanderlogError } from "../errors.js";
@@ -25,9 +28,10 @@ export const checkConflictsInputSchema = {
     ),
 };
 
-const LIMITS = "Opening hours, travel time and unrecorded bookings are not verified.";
+const LIMITS =
+  "Opening hours are weekly only (verify holidays). Travel times use Wanderlog route estimates without live traffic. Unknown data and unrecorded bookings are skipped.";
 export const checkConflictsDescription = [
-  "Read-only check for scheduling overlaps, invalid times, busy days and booking date conflicts.",
+  "Read-only check for scheduling overlaps, invalid times, busy days, booking date conflicts, short travel gaps and opening hours. Uses saved data first, then up to four directions and four place lookups.",
   "Wanderlog does not store the overnight flag. An earlier end time is treated as a possible visit that ends after midnight.",
   "Travel times are compared as local clocks. Time zone overrides are not stored.",
   LIMITS,
@@ -163,7 +167,7 @@ function legEvent(
       `${name} arrives at or before departure in local time. ${impossible ? "Difference exceeds 26 hours." : "Check time zones."}`,
     );
   }
-  if (start === undefined || end === undefined || reversal >= 0) return;
+  if (start === undefined || end === undefined || impossible) return;
   return { date: from, name, start: midnight(from) + start, end: midnight(to) + end };
 }
 
@@ -255,7 +259,104 @@ function checkOverlaps(
   return omitted;
 }
 
-function analyze(trip: TripPlan, selected?: string) {
+type Stop = Event & { block: PlaceBlock };
+
+function placeId(stop: Stop) {
+  const id = stop.block.place.place_id;
+  return typeof id === "string" && id.trim() ? id : undefined;
+}
+
+async function checkStops(
+  ctx: AppContext,
+  key: string,
+  stops: (Stop | null)[],
+  legs: Event[],
+  selected: string | undefined,
+  report: Report,
+) {
+  const details = new Map<string, PlaceData | undefined>();
+  const routes = new Map<string, DistanceInfo | undefined>();
+  let cached: TripResources["distancesBetweenPlaces"];
+  let fetched = false;
+  let previous: Stop | null = null;
+  for (const stop of stops) {
+    const prev = previous;
+    previous = stop;
+    if (!stop) continue;
+    const id = placeId(stop);
+    if ((!selected || stop.date === selected) && stop.block.startTime && !stop.block.hotel) {
+      let hours = stop.block.place.opening_hours;
+      if (!hours?.weekday_text?.length && id) {
+        if (!details.has(id) && details.size < 4) {
+          let data: PlaceData | undefined;
+          try {
+            data = await ctx.rest.getPlaceDetails(id);
+          } catch {
+            // Missing place details do not imply a closure.
+          }
+          details.set(id, data?.place_id === id ? data : undefined);
+        }
+        hours = details.get(id)?.opening_hours;
+      }
+      const origin = midnight(stop.date);
+      const issue = hoursConflict(
+        hours?.weekday_text,
+        stop.date,
+        stop.start - origin,
+        stop.end - origin,
+      );
+      if (issue) report(stop.date, "warning", issue.kind, stop.name + " — " + issue.suggestion);
+    }
+    if (!prev || !prev.block.endTime || !stop.block.startTime || !id) continue;
+    if (selected && selected !== stop.date && selected !== prev.date) continue;
+    const gap = stop.start - prev.end;
+    if (
+      legs.some(
+        (leg) =>
+          Math.min(leg.start, leg.end) >= prev.end && Math.max(leg.start, leg.end) <= stop.start,
+      )
+    )
+      continue;
+    const from = placeId(prev);
+    if (gap < 0 || !from || from === id || midnight(stop.date) - midnight(prev.date) > DAY)
+      continue;
+    const mode = modeSchema.safeParse(stop.block.travelMode ?? "driving").data;
+    if (!mode) continue;
+    if (!fetched) {
+      fetched = true;
+      try {
+        cached = (await ctx.rest.getTripResources(key)).distancesBetweenPlaces;
+      } catch {
+        /* directions can still work */
+      }
+    }
+    let seconds = cached?.[JSON.stringify([from, id, mode])]?.route?.duration?.value;
+    let source = "saved route";
+    if (seconds === undefined) {
+      const pair = JSON.stringify([from, id]);
+      if (!routes.has(pair) && routes.size < 4) {
+        if (routes.size) await new Promise((resolve) => setTimeout(resolve, 400));
+        try {
+          routes.set(pair, await ctx.rest.getDistanceInfo(from, id));
+        } catch {
+          routes.set(pair, undefined);
+        }
+      }
+      seconds = routes.get(pair)?.[mode]?.route?.duration?.value;
+      source = "directions";
+    }
+    if (seconds === undefined || !Number.isFinite(seconds) || seconds <= gap * 60) continue;
+    const duration = Math.ceil(seconds / 60);
+    report(
+      selected ?? stop.date,
+      "warning",
+      "short_transfer",
+      `${prev.name} → ${stop.name} (${mode}, ${source} estimate): ${duration} min needed, ${gap} min available. Move arrival later by at least ${duration - gap} min or leave earlier.`,
+    );
+  }
+}
+
+async function analyze(ctx: AppContext, key: string, trip: TripPlan, selected?: string) {
   // Either trip bound can be absent independently on imported plans.
   const outside = (date: string) =>
     !!((trip.startDate && date < trip.startDate) || (trip.endDate && date > trip.endDate));
@@ -277,16 +378,24 @@ function analyze(trip: TripPlan, selected?: string) {
     counts[severity]++;
   };
   const events: Event[] = [];
+  const legs: Event[] = [];
+  const days: { day: string; stops: (Stop | null)[] }[] = [];
   for (const section of trip.itinerary.sections) {
     const day = section.mode === "dayPlan" ? section.date : null;
     if (day && outside(day)) {
       report(day, "warning", "outside_trip", `Day ${day} is outside the trip.`);
     }
     let places = 0;
+    const stops: (Stop | null)[] = [];
+    if (day) days.push({ day, stops });
     if (!Array.isArray(section.blocks)) continue;
     for (const block of section.blocks) {
       // Partial snapshots may contain nulls or malformed blocks between valid bookings.
-      if (!block || typeof block !== "object" || Array.isArray(block)) continue;
+      if (!block || typeof block !== "object" || Array.isArray(block)) {
+        stops.push(null);
+        continue;
+      }
+      if (block.type !== "place" && block.type !== "note") stops.push(null);
       if (isBookingPlaceBlock(block)) {
         if (block.hotel)
           checkHotel(
@@ -296,19 +405,33 @@ function analyze(trip: TripPlan, selected?: string) {
             outside,
             report,
           );
-        if (!day || !isPlaceBlock(block) || typeof block.place.name !== "string") continue;
+        if (!day || !isPlaceBlock(block) || typeof block.place.name !== "string") {
+          stops.push(null);
+          continue;
+        }
         places++;
         const event = visit(block, day, report);
+        stops.push(event ? { ...event, block } : null);
         if (event) events.push(event);
       } else if (isTransitBlock(block) || block.type === "flight") {
         const event = legEvent(block as TransitBlock | FlightBlock, day, outside, report);
-        if (event) events.push(event);
+        if (event) legs.push(event);
+        if (event && event.start < event.end) events.push(event);
       }
     }
     if (day && places > BUSY_DAY_LIMIT)
       report(day, "warning", "busy_day", `${places} places scheduled.`);
   }
   omitted += checkOverlaps(events, selected, report, remaining);
+  if (remaining)
+    await checkStops(
+      ctx,
+      key,
+      days.sort((a, b) => a.day.localeCompare(b.day)).flatMap(({ stops }) => stops),
+      legs,
+      selected,
+      report,
+    );
   const lines = groups.size
     ? [...groups.keys()].sort().map((key) => [key, ...groups.get(key)!].join("\n"))
     : ["No conflicts found."];
@@ -336,7 +459,7 @@ export async function checkConflicts(ctx: AppContext, args: { trip_key: string; 
     };
 
     const selected = args.day === undefined ? undefined : resolveDay(trip, args.day).date!;
-    const text = analyze(trip, selected);
+    const text = await analyze(ctx, args.trip_key, trip, selected);
     return { content: [{ type: "text" as const, text }] };
   } catch (err) {
     const text =
