@@ -17,7 +17,7 @@ import type {
   TransitEndpoint,
   TripPlan,
 } from "../types.js";
-import { isPlaceBlock } from "../types.js";
+import { isChecklistBlock, isPlaceBlock } from "../types.js";
 
 /**
  * Per-trip mutex — serializes submits against the same trip so concurrent
@@ -179,6 +179,30 @@ async function submitWithRateLimitRetry(
 /** Wanderlog block IDs are 9-digit numeric. Sections use the same format. */
 export function generateBlockId(): number {
   return Math.floor(Math.random() * 1_000_000_000);
+}
+
+export function createIdAllocator(trip: TripPlan) {
+  const used = new Set<number>();
+  for (const expense of trip.itinerary.budget?.expenses ?? []) {
+    if (typeof expense.blockId === "number") used.add(expense.blockId);
+  }
+  for (const section of trip.itinerary.sections) {
+    used.add(section.id);
+    for (const b of section.blocks) {
+      used.add(b.id);
+      if (isChecklistBlock(b)) for (const item of b.items) used.add(item.id);
+    }
+  }
+  return () => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const id = generateBlockId();
+      if (!used.has(id)) {
+        used.add(id);
+        return id;
+      }
+    }
+    throw new WanderlogValidationError("Could not allocate independent IDs. No changes made.");
+  };
 }
 
 /**
@@ -461,6 +485,7 @@ export function buildPlaceBlock(
   place: PlaceData,
   userId: number,
   extras: {
+    id?: number;
     hotel?: {
       checkIn: string;
       checkOut: string;
@@ -472,7 +497,7 @@ export function buildPlaceBlock(
   } = {},
 ): PlaceBlock {
   const base: Record<string, unknown> = {
-    id: generateBlockId(),
+    id: extras.id ?? generateBlockId(),
     type: "place",
     place,
     text: { ops: [{ insert: "\n" }] },

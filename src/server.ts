@@ -110,6 +110,8 @@ import {
   updateHotelInputSchema,
 } from "./tools/update-hotel.js";
 import { addNote, addNoteDescription, addNoteInputSchema } from "./tools/add-note.js";
+import { batchAddPlaces, batchAddPlacesInputSchema } from "./tools/batch-add-places.js";
+import { shiftTripDates, shiftTripDatesInputSchema } from "./tools/shift-trip-dates.js";
 import { addPlace, addPlaceDescription, addPlaceInputSchema } from "./tools/add-place.js";
 import {
   checkConflicts,
@@ -760,6 +762,44 @@ export function buildServer(ctx: AppContext): McpServer {
       inputSchema: createTripInputSchema,
     },
     requireAuth(ctx, async (args) => createTrip(ctx, args as Parameters<typeof createTrip>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_batch_add_places",
+    {
+      title: "Add multiple places",
+      description:
+        "Append places in input order to days or Places to visit in one write. Ambiguous matches reject the entire batch. Preview by default, set preview to false to apply.",
+      inputSchema: batchAddPlacesInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
+    },
+    requireAuth(ctx, async (args) =>
+      batchAddPlaces(ctx, args as Parameters<typeof batchAddPlaces>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_shift_trip_dates",
+    {
+      title: "Shift a trip by calendar days",
+      description:
+        "Move all itinerary days and dated hotel, flight, transit and rental car records together. Changes Wanderlog only. Actual reservations are unchanged. Preview by default, set preview to false to apply.",
+      inputSchema: shiftTripDatesInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+    },
+    requireAuth(ctx, async (args) =>
+      shiftTripDates(ctx, args as Parameters<typeof shiftTripDates>[1]),
+    ),
   );
 
   server.registerTool(

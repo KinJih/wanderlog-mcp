@@ -131,6 +131,7 @@ export class ShareDBClient extends EventEmitter {
   private doConnect(): Promise<void> {
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(this.url(), {
+        agent: this.config.wsAgent,
         headers: {
           Cookie: this.config.cookieHeader,
           Origin: this.config.baseUrl,
