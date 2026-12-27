@@ -1,3 +1,4 @@
+import https from "node:https";
 import { describe, expect, it } from "vitest";
 import { loadConfig, normalizeCookie } from "../../src/config.ts";
 import { WanderlogValidationError } from "../../src/errors.ts";
@@ -61,6 +62,30 @@ describe("normalizeCookie", () => {
 });
 
 describe("loadConfig", () => {
+  const marker = `__SECRET[codex_secret_${"a1".repeat(16)}]__`;
+
+  it("preserves the Cloud HTTP Secret for both REST and WebSocket requests", () => {
+    const config = loadConfig({ WANDERLOG_COOKIE: marker });
+    expect(config.cookieHeader).toBe(`connect.sid=${marker}`);
+    expect(config.wsAgent).toBe(https.globalAgent);
+    expect(loadConfig({ WANDERLOG_COOKIE: "s%3Aabc.sig" }).wsAgent).toBeUndefined();
+  });
+
+  it("does not accept proxy markers from HTTP clients", () => {
+    expect(() => normalizeCookie(marker)).toThrow(WanderlogValidationError);
+    expect(() => normalizeCookie(`connect.sid=${marker}`)).toThrow(WanderlogValidationError);
+  });
+
+  it.each([
+    marker.slice(0, -1),
+    marker + "; other=x",
+    marker + "\r\nInjected: x",
+    marker.replace("a1", "xy"),
+  ])("rejects malformed HTTP Secret markers without echoing them", (raw) => {
+    expect(() => loadConfig({ WANDERLOG_COOKIE: raw })).toThrow(WanderlogValidationError);
+    expect(() => loadConfig({ WANDERLOG_COOKIE: raw })).not.toThrow(/codex_secret_/);
+  });
+
   it("loads with WANDERLOG_COOKIE set", () => {
     const config = loadConfig({
       WANDERLOG_COOKIE: "s%3Atest.signature",

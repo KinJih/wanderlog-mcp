@@ -259,6 +259,7 @@ export type BudgetPayment = {
 };
 
 export type Budget = {
+  simplifyDebt?: boolean;
   amount?: ExpenseAmount;
   expenses?: Expense[];
   payments?: BudgetPayment[];
@@ -580,4 +581,9 @@ export type HotelSearchResult = {
   applied_filters: Record<string, unknown>;
   available_filters: HotelAvailableFilters;
   offers: HotelOffer[];
+};
+
+export type ToolResult = {
+  content: { type: "text"; text: string }[];
+  isError?: boolean;
 };

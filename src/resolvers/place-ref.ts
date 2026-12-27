@@ -1,7 +1,7 @@
 import type { Block, Section, TripPlan } from "../types.js";
 import { isPlaceBlock } from "../types.js";
 import { resolveListRef } from "../tools/shared.js";
-import { resolveDay } from "./day.js";
+import { resolveListedDay } from "./day.js";
 
 export type PlaceRefMatch = {
   sectionIndex: number;
@@ -98,7 +98,11 @@ export function parseOrdinal(ref: string): ParsedOrdinal | null {
  * Diacritics are not normalized: "Senso-ji" will not match "Sensō-ji".
  * Whitespace is collapsed and trimmed before matching.
  */
-export function resolvePlaceRef(trip: TripPlan, ref: string): PlaceRefResult {
+export function resolvePlaceRef(
+  trip: TripPlan,
+  ref: string,
+  options: { checkOrdinalNames?: boolean; allCandidates?: boolean } = {},
+): PlaceRefResult {
   const normalized = normalize(ref);
   if (!normalized) {
     return { kind: "none" };
@@ -115,32 +119,38 @@ export function resolvePlaceRef(trip: TripPlan, ref: string): PlaceRefResult {
   const candidates = resolveCandidates(trip, body);
 
   if (ordinal) {
-    if (candidates.length === 0) return { kind: "none" };
     const index = ordinal.position === "last" ? candidates.length - 1 : ordinal.position - 1;
-    if (index < 0 || index >= candidates.length) {
-      return { kind: "none" };
+    const selected = candidates[index];
+    // A name like "First Avenue" can also select the first stop containing "Avenue".
+    const matches = options.checkOrdinalNames ? resolveCandidates(trip, normalized, true) : [];
+    if (
+      selected &&
+      !matches.some(
+        (match) =>
+          match.sectionIndex === selected.sectionIndex && match.blockIndex === selected.blockIndex,
+      )
+    ) {
+      matches.push(selected);
     }
-    return { kind: "unique", match: candidates[index]! };
+    return finalize(matches, options.allCandidates);
   }
 
-  return finalize(candidates);
+  return finalize(candidates, options.allCandidates);
 }
 
-function resolveCandidates(trip: TripPlan, body: string): PlaceRefMatch[] {
+function resolveCandidates(trip: TripPlan, body: string, exact = false): PlaceRefMatch[] {
+  const find = (ref: string) =>
+    exact ? matchPlaceName(trip, ref, "exact") : findByLeftSide(trip, ref);
   const inList = splitInList(trip, body);
   if (inList) {
-    const filtered = findByLeftSide(trip, inList.left).filter(
-      (c) => c.section.id === inList.section.id,
-    );
+    const filtered = find(inList.left).filter((c) => c.section === inList.section);
     if (filtered.length > 0) return filtered;
     // A place literally named "Pizza in Napoli" must still resolve when the trip
     // also has a "Napoli" list that doesn't contain it.
-    return findByLeftSide(trip, body);
+    return find(body);
   }
   const compound = splitCompound(body);
-  return compound
-    ? filterByContext(trip, findByLeftSide(trip, compound.left), compound.right)
-    : findByLeftSide(trip, body);
+  return compound ? filterByContext(trip, find(compound.left), compound.right) : find(body);
 }
 
 /**
@@ -275,18 +285,18 @@ function filterByContext(
 
 function tryResolveDay(trip: TripPlan, ref: string): Section | null {
   try {
-    return resolveDay(trip, ref);
+    return resolveListedDay(trip, ref.replace(/^(\d{4}) (\d{2}) (\d{2})$/, "$1-$2-$3"));
   } catch {
     return null;
   }
 }
 
-function finalize(candidates: PlaceRefMatch[]): PlaceRefResult {
+function finalize(candidates: PlaceRefMatch[], all = false): PlaceRefResult {
   if (candidates.length === 0) return { kind: "none" };
   if (candidates.length === 1) return { kind: "unique", match: candidates[0]! };
   return {
     kind: "ambiguous",
-    candidates: candidates.slice(0, MAX_AMBIGUOUS_CANDIDATES),
+    candidates: all ? candidates : candidates.slice(0, MAX_AMBIGUOUS_CANDIDATES),
   };
 }
 

@@ -24,6 +24,15 @@ describe("custom-section MCP tool metadata", () => {
   it("publishes lifecycle tools with explicit mutation annotations", async () => {
     const response = await client.listTools();
     const byName = new Map(response.tools.map((tool) => [tool.name, tool]));
+    for (const [name, field] of [
+      ["wanderlog_batch_add_places", "places"],
+      ["wanderlog_shift_trip_dates", "days"],
+    ] as const) {
+      expect(byName.get(name)?.inputSchema).toMatchObject({
+        required: ["trip_key", field],
+        properties: { preview: { type: "boolean" } },
+      });
+    }
 
     expect(byName.get("wanderlog_add_section")?.annotations).toMatchObject({
       readOnlyHint: false,
@@ -54,7 +63,11 @@ describe("custom-section MCP tool metadata", () => {
     expect(Object.keys(moveSchema?.properties ?? {})).toEqual(
       expect.arrayContaining(["place_ref", "place_refs", "target_section", "target_day"]),
     );
-    for (const name of ["wanderlog_reorder_places", "wanderlog_reorder_sections"]) {
+    for (const name of [
+      "wanderlog_reorder_places",
+      "wanderlog_reorder_sections",
+      "wanderlog_sort_day",
+    ]) {
       expect(byName.get(name)?.annotations).toMatchObject({
         readOnlyHint: false,
         destructiveHint: false,
@@ -81,6 +94,65 @@ describe("custom-section MCP tool metadata", () => {
     expect(tools.find(({ name }) => name === "wanderlog_add_checklist")?.description).toContain(
       "wanderlog_add_checklist_item",
     );
+  });
+
+  it("publishes trip editing and member tools with required selectors", async () => {
+    const { tools } = await client.listTools();
+    const byName = new Map(tools.map((tool) => [tool.name, tool]));
+    expect(byName.get("wanderlog_batch_annotate_places")?.inputSchema).toMatchObject({
+      required: ["trip_key", "edits"],
+      properties: {
+        preview: { type: "boolean" },
+        edits: { type: "array", minItems: 1, maxItems: 50, items: { required: ["place"] } },
+      },
+    });
+    expect(byName.get("wanderlog_remove_payment")?.inputSchema.properties).toMatchObject({
+      candidate_page: { type: "integer" },
+      paid_at: { type: "string" },
+    });
+    expect(byName.get("wanderlog_edit_flight")?.annotations?.openWorldHint).toBe(true);
+    const selectors = {
+      list_collaborators: ["trip_key"],
+      invite_collaborator: ["trip_key", "email", "confirm"],
+      remove_collaborator: ["trip_key", "username", "confirm"],
+      get_view_link: ["trip_key"],
+      list_trip_media: ["trip_key"],
+      update_trip_media: ["trip_key", "media_ref", "kind", "action"],
+      copy_block: ["trip_key", "block"],
+      copy_day: ["trip_key", "source_day", "target_day"],
+      copy_trip: ["trip_key"],
+      remove_booking: ["trip_key", "kind", "booking"],
+      list_members: ["trip_key"],
+      set_section_style: ["trip_key"],
+      add_payment: ["trip_key", "from", "to", "amount", "currency"],
+      remove_payment: ["trip_key", "from", "to", "amount", "currency"],
+      set_simplify_debt: ["trip_key", "enabled"],
+      edit_flight: ["trip_key", "flight"],
+      edit_checklist_item: ["trip_key", "checklist", "item", "new_text"],
+      remove_checklist_item: ["trip_key", "checklist", "item"],
+      reorder_checklist_items: ["trip_key", "checklist", "item", "position"],
+      set_travel_mode: ["trip_key", "day", "place_ref", "mode"],
+      update_car_rental: ["trip_key", "rental"],
+    };
+    for (const [name, required] of Object.entries(selectors)) {
+      const tool = byName.get("wanderlog_" + name);
+      expect(tool?.inputSchema.required).toEqual(required);
+      expect(tool?.annotations?.readOnlyHint).toBe(
+        ["list_members", "list_collaborators", "list_trip_media"].includes(name),
+      );
+      expect(tool?.annotations?.destructiveHint).toBe(
+        [
+          "remove_collaborator",
+          "update_trip_media",
+          "invite_collaborator",
+          "remove_booking",
+          "edit_flight",
+          "edit_checklist_item",
+          "remove_checklist_item",
+          "remove_payment",
+        ].includes(name),
+      );
+    }
   });
 
   it("publishes optional filters for editing notes", async () => {

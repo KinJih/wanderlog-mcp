@@ -24,6 +24,24 @@ describe("resolveDay", () => {
     expect(section.date).toBe("2026-05-04");
   });
 
+  it("resolves a yearless date across New Year", () => {
+    const trip = structuredClone(queenstownTrip);
+    trip.startDate = "2026-12-31";
+    trip.endDate = "2027-01-01";
+    trip.itinerary.sections = getDaySections(trip).slice(0, 2);
+    trip.itinerary.sections[0]!.date = trip.startDate;
+    trip.itinerary.sections[1]!.date = trip.endDate;
+    expect(resolveDay(trip, "Jan 1").date).toBe("2027-01-01");
+  });
+
+  it("requires a specific day when multiple years match", () => {
+    const trip = structuredClone(queenstownTrip);
+    trip.endDate = "2027-05-04";
+    getDaySections(trip)[5]!.date = trip.endDate;
+    expect(() => resolveDay(trip, "May 4")).toThrow(/multiple/i);
+    expect(resolveDay(trip, "2027-05-04").date).toBe("2027-05-04");
+  });
+
   it("resolves lowercase 'may 4'", () => {
     expect(resolveDay(queenstownTrip, "may 4").date).toBe("2026-05-04");
   });

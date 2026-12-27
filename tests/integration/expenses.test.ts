@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createContext, type AppContext } from "../../src/context.ts";
 import { createTrip } from "../../src/tools/create-trip.ts";
+import { setSimplifyDebt, addPayment, removePayment } from "../../src/tools/payments.ts";
+import { members } from "../../src/tools/expenses-shared.ts";
 import { addExpense } from "../../src/tools/add-expense.ts";
 import { listExpenses } from "../../src/tools/list-expenses.ts";
 import { editExpense } from "../../src/tools/edit-expense.ts";
@@ -130,4 +132,29 @@ describe("Expense tools (live round-trip)", () => {
     const trip = await ctx.rest.getTrip(tripKey!);
     expect(expenseByDesc(trip, "Ramen + beer")).toBeUndefined();
   }, 30_000);
+
+  it("persists debt settings and rejects self-payments without changing the ledger", async () => {
+    expect(tripKey).toBeDefined();
+    const trip_key = tripKey!;
+    const trip = await ctx.rest.getTrip(trip_key);
+    const before = trip.itinerary.budget!;
+    const name = members(trip)[0]!.username;
+    for (const tool of [addPayment, removePayment]) {
+      const result = await tool(ctx, {
+        trip_key,
+        from: name,
+        to: name,
+        currency: "USD",
+        amount: 1,
+      });
+      expect(result.content[0]!.text).toContain("different members");
+    }
+    for (const enabled of [true, false]) {
+      expect(await setSimplifyDebt(ctx, { trip_key, enabled })).not.toHaveProperty("isError");
+      expect((await ctx.rest.getTrip(trip_key)).itinerary.budget).toEqual({
+        ...before,
+        simplifyDebt: enabled,
+      });
+    }
+  }, 30000);
 });

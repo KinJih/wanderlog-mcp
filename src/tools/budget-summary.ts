@@ -4,6 +4,8 @@ import type { AppContext } from "../context.js";
 import type { Expense, TripPlan, ExpenseAmount } from "../types.js";
 import {
   bounded,
+  minor,
+  fractionDigits,
   budgetError,
   budgetCurrency,
   budgetText,
@@ -48,23 +50,6 @@ function currencyOf(value?: ExpenseAmount) {
     /^[a-z]{3}$/i.test(value.currencyCode)
   )
     return value.currencyCode.toUpperCase();
-}
-
-const digits = new Map<string, number>();
-
-function fractionDigits(currency: string) {
-  if (!digits.has(currency)) {
-    const options = new Intl.NumberFormat(undefined, {
-      style: "currency",
-      currency,
-    }).resolvedOptions();
-    digits.set(currency, options.maximumFractionDigits ?? 2);
-  }
-  return digits.get(currency)!;
-}
-
-function minor(code: string, value: number) {
-  return Math.sign(value) * Math.round(Math.abs(value) * 10 ** fractionDigits(code));
 }
 
 function money(code: string, units: number) {

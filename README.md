@@ -67,16 +67,30 @@ and a ryokan in Shinjuku."
 | `wanderlog_backup_trip`               | Save an account-specific local backup of itinerary sections and blocks                                          |
 | `wanderlog_restore_trip`              | Preview changes, then restore the same trip with explicit approval                                              |
 | `wanderlog_check_conflicts`           | Check a trip or one day for overlapping visits, invalid times, and booking date conflicts                       |
+| `wanderlog_set_travel_mode`           | Save walking, driving or transit for travel to a day stop, or clear the override                                |
 | `wanderlog_get_travel_times`          | Get travel times and distances for a day or between two places in a trip                                        |
 | `wanderlog_get_trip`                  | View a full itinerary, or filter to a single day                                                                |
+| `wanderlog_list_collaborators`        | List current editors and show the owner invitation records                                                      |
+| `wanderlog_invite_collaborator`       | Send one approved email invitation for edit access                                                              |
+| `wanderlog_remove_collaborator`       | Remove a confirmed editor by exact username                                                                     |
+| `wanderlog_get_view_link`             | Create or retrieve a read-only link with control over notes and reservations                                    |
+| `wanderlog_list_trip_media`           | List photo counts and attached files by itinerary block                                                         |
+| `wanderlog_update_trip_media`         | Reorder or remove media references, or add missing suggested place photos                                       |
+| `wanderlog_list_members`              | List registered contributors and editors by display name and username                                           |
+| `wanderlog_set_section_style`         | Set a place list or day's marker color and icon                                                                 |
+| `wanderlog_add_payment`               | Record a repayment between two registered members                                                               |
+| `wanderlog_remove_payment`            | Remove one matching repayment                                                                                   |
+| `wanderlog_set_simplify_debt`         | Enable or disable Wanderlog debt simplification                                                                 |
 | `wanderlog_list_sections`             | List a trip's lists, days and reservation sections with item counts                                             |
-| `wanderlog_get_trip_url`              | Get a shareable wanderlog.com link                                                                              |
+| `wanderlog_get_trip_url`              | Open a trip using an edit, view or suggestion link. Defaults to edit                                            |
 | `wanderlog_get_trip_forwarding_email` | Get a trip's `trip+<id>@wanderlog.com` import address                                                           |
 | `wanderlog_search_places`             | Find real-world places near a trip's destination                                                                |
 | `wanderlog_search_guides`             | List user-written travel guides for a destination, with fallback suggestions when none exist                    |
 | `wanderlog_get_guide`                 | Read the full content of a public Wanderlog guide (sections, places, notes)                                     |
 | `wanderlog_search_hotels`             | Search Wanderlog's hotel aggregator (airbnb/expedia/google/kayak) with per-vendor deal comparison               |
+| `wanderlog_copy_trip`                 | Create a separate Wanderlog trip with an optional new title                                                     |
 | `wanderlog_create_trip`               | Create a new trip with destination + date range                                                                 |
+| `wanderlog_batch_add_places`          | Preview or append multiple places in input order                                                                |
 | `wanderlog_add_place`                 | Add a place to a specific day or general list, appended or placed before/after a block or at a position         |
 | `wanderlog_add_note`                  | Add a note (transit tips, booking info, local advice), appended or placed before/after a block or at a position |
 | `wanderlog_edit_note`                 | Find-and-replace in notes, place annotations, and checklists. Filter by day, section, checklist, or target.     |
@@ -86,12 +100,16 @@ and a ryokan in Shinjuku."
 | `wanderlog_add_transit`               | Add a ferry, bus, or train leg (carrier, from/to, dates/times) to the shared Transit section                    |
 | `wanderlog_update_transit`            | Edit a ferry, bus, or train leg by exact station name or route, list index, or `id:<id>`                        |
 | `wanderlog_add_car_rental`            | Add a rental car with pick-up/drop-off locations and times                                                      |
+| `wanderlog_update_car_rental`         | Edit rental pickup, drop-off or confirmation number in the itinerary                                            |
 | `wanderlog_add_flight`                | Add a flight (code, airline, airports, dates/times) to the Flights section                                      |
-| `wanderlog_edit_flight`               | Change a flight's departure/arrival date or time in place                                                       |
+| `wanderlog_edit_flight`               | Edit a flight’s code, airline, route, times, confirmation, travelers and notes                                  |
 | `wanderlog_get_block_json`            | Show every stored field of one block, with internal IDs removed                                                 |
 | `wanderlog_add_checklist`             | Add a pre-trip or per-day checklist                                                                             |
 | `wanderlog_set_checklist_item`        | Tick or untick a checklist item by its text                                                                     |
 | `wanderlog_add_checklist_item`        | Append unchecked items to an existing checklist                                                                 |
+| `wanderlog_edit_checklist_item`       | Replace one checklist item’s text while preserving its checked state                                            |
+| `wanderlog_remove_checklist_item`     | Delete a single checklist item by exact text, keeping the checklist                                             |
+| `wanderlog_reorder_checklist_items`   | Move a single item to a new 1-based position in the same checklist                                              |
 | `wanderlog_remove_checklist`          | Delete a whole checklist by exact title or `id:<blockId>`, optionally filtered by day                           |
 | `wanderlog_set_budget`                | Set the trip limit in an ISO 4217 currency or store zero to clear it                                            |
 | `wanderlog_get_budget_summary`        | Show spending and balances by currency, with optional approximate conversion using Wanderlog rates              |
@@ -99,12 +117,18 @@ and a ryokan in Shinjuku."
 | `wanderlog_list_expenses`             | List expenses with payers and splits, optionally filtered by description / date / amount / currency             |
 | `wanderlog_remove_expense`            | Remove a budget expense by description (with optional date / amount / currency filters)                         |
 | `wanderlog_edit_expense`              | Change a budget expense's description, amount, currency, category, date, payer or split                         |
-| `wanderlog_annotate_place`            | Update an existing place with a note (replace or append), start/end time, or both                               |
+| `wanderlog_annotate_place`            | Update a place’s inline note, start and end times, or visit duration                                            |
+| `wanderlog_batch_annotate_places`     | Preview or update notes and times for up to 50 existing place visits in one write                               |
+| `wanderlog_remove_booking`            | Remove one hotel, flight, transit or rental car record from an itinerary                                        |
+| `wanderlog_copy_block`                | Copy a place or standalone note to a day or list in the same trip                                               |
+| `wanderlog_copy_day`                  | Copy a day’s places, notes and checklists to another day without overwriting existing stops                     |
 | `wanderlog_remove_place`              | Remove a place by natural-language reference                                                                    |
-| `wanderlog_move_block`                | Move an existing place, reservation, or note within its current section                                         |
+| `wanderlog_move_block`                | Reorder places, reservations or notes within a section, or move a standalone note across days                   |
 | `wanderlog_move_place`                | Move one or many places to another list or itinerary day in one change, preserving metadata                     |
+| `wanderlog_sort_day`                  | Sort timed places on one day by local start time, leaving other blocks in place                                 |
 | `wanderlog_reorder_places`            | Reorder places within one list or itinerary day using explicit 1-based positions                                |
 | `wanderlog_reorder_sections`          | Reorder custom lists using 1-based positions                                                                    |
+| `wanderlog_shift_trip_dates`          | Move the itinerary and booking records by a signed number of calendar days                                      |
 | `wanderlog_update_trip_dates`         | Change a trip's date range                                                                                      |
 | `wanderlog_rename_day`                | Rename a day's heading (e.g. `"Barcelona"` → `"Arrival — Feria de Abril"`)                                      |
 | `wanderlog_rename_trip`               | Rename a trip (1 to 200 characters)                                                                             |
@@ -115,6 +139,80 @@ and a ryokan in Shinjuku."
 | `wanderlog_add_journal`               | Add a journal stop: a place + date/time + text entry                                                            |
 | `wanderlog_edit_journal`              | Edit a journal stop's title, text, or date/time (or the journal summary)                                        |
 | `wanderlog_remove_journal`            | Remove a journal stop by title (with an optional date filter)                                                   |
+
+### Batch additions and date shifts
+
+Both tools default to `preview: true`. Review the changes, then repeat with `preview: false` to validate the current trip and submit one operation. A preview does not reserve the trip version. For stable place selection, use the returned IDs.
+
+If another editor changes the trip during submission, the tools check the saved destinations and contents or the full set of shifted dates and bookings. If a tool reports that Wanderlog saved a change but verification failed, read the trip before retrying. Repeating the request can duplicate places or shift the dates twice.
+
+- `wanderlog_batch_add_places` takes a nonempty `places` array. Supply exactly one of `place_id` or `place` per item. A name must have exactly one search result. Omit `day` to append to Places to visit. Times use local HH:mm. Set `overnight: true` for a visit ending after midnight. An ambiguous or invalid item stops the entire batch.
+
+```json
+{
+  "trip_key": "YOUR_TRIP",
+  "places": [
+    {
+      "place_id": "FIRST_ID",
+      "day": "day 1",
+      "start_time": "09:00",
+      "end_time": "10:30",
+      "note": "Use the north entrance"
+    },
+    { "place_id": "SECOND_ID", "day": "2028-02-29" }
+  ],
+  "preview": true
+}
+```
+
+- `wanderlog_shift_trip_dates` with `{"trip_key":"YOUR_TRIP","days":-2}` previews moving the trip two days earlier. Positive integers move it later. It preserves day contents and local times, moving existing dates on hotel, flight, train, bus, ferry and rental car records. Missing booking dates stay unset. **Actual reservations are unchanged.** Expenses and journal entries are untouched.
+
+### Sharing and managing access
+
+Use `wanderlog_list_collaborators` for current editors. The trip owner also sees invitation records. `wanderlog_list_members` includes contributors for expense splitting and may include people who no longer edit the trip.
+
+- For a viewer, call `wanderlog_get_view_link` with `trip_key`. Both `show_notes` and `show_reservations` default to `false`. Only enable them when the user wants to share those details. Anyone with the link can view the chosen content. Creating a link does not send it, revoke earlier links or change an editor's role.
+- For an editor, confirm the recipient, then call `wanderlog_invite_collaborator` with `trip_key`, `email`, an optional `message` and `confirm: true`. This requests a real invitation. Wanderlog can return just an invitation ID even after acceptance. The record alone cannot confirm delivery or acceptance. Check with the recipient before retrying. The tool blocks additional invitations when it cannot identify an existing recipient.
+- To revoke edit access, confirm the exact username from the editor list and call `wanderlog_remove_collaborator` with `trip_key`, `username` and `confirm: true`. Existing links remain usable. The tools do not change a named user's role directly.
+
+The owner manages invitations, editor removal and view-link settings. Use `wanderlog_get_trip_url` for opening the trip yourself. Its default link grants edit access. Requests for an unavailable view or suggestion link fail without returning an edit link.
+
+### Photos and attachments
+
+Owners and editors can use `wanderlog_list_trip_media` with `trip_key` and an optional 1-based `page`. Each page lists up to ten itinerary blocks with their section, position, `media_ref`, photo count and numbered attachment names where available. The tool skips blocks with unsupported media and reports how many it skipped. Photo positions follow the order in Wanderlog. For `wanderlog_update_trip_media`, provide the trip key, the current reference and one of these operations.
+
+| Operation                                      | Parameters                                                               |
+| ---------------------------------------------- | ------------------------------------------------------------------------ |
+| Move the second photo to the front             | `kind: "photo"`, `action: "move"`, `position: 2`, `new_position: 1`      |
+| Detach the first file after confirmation       | `kind: "attachment"`, `action: "remove"`, `position: 1`, `confirm: true` |
+| Append missing suggested photos from Wanderlog | `kind: "photo"`, `action: "refresh"`                                     |
+
+Both photos and attachments support moving and removing. Refresh can bring back previously removed place photos. If the block moves or its media changes, list it again to get a fresh reference. Removing a reference leaves the stored file alone. Local file uploads and journal media are outside these tools' scope.
+
+### Copying itineraries and removing bookings
+
+- For a single place or note, use `wanderlog_copy_block` with `block: "Museum"` or `block: "note: Bring tickets"`. Supply one destination, either `target_day: "day 3"` or `target_section: "Places to visit"`. Use `source_day` to narrow repeated names.
+- For a day, use `wanderlog_copy_day` with `source_day: "day 1"` and `target_day: "day 3"`. It inserts all places, notes and checklists together, keeping times and checked items. A booking or unsupported block stops the entire copy. The destination retains its date, heading, map style and existing blocks.
+- Both tools append by default. Use `position: 1` to insert at the beginning. Copies have new IDs. Neither operation duplicates expenses.
+- To duplicate an entire trip, use `wanderlog_copy_trip` with the source `trip_key` and an optional `title`. Wanderlog creates a new trip that can include sensitive booking and budget data. Check its visibility before sharing. If the operation is interrupted, check your trip list before retrying. If only the rename failed, use `wanderlog_rename_trip` with the new key.
+- For an itinerary booking, use `wanderlog_remove_booking` with `kind` set to `hotel`, `transit`, `rental_car` or `flight`. For example, pass `kind: "flight"` and `booking: "XY123 DEN-SEA"`. A hotel name, transit or rental route, or a 1-based `booking: "#2"` within that kind across the full trip also works. Always use the `#` prefix for an index. If numbering changes during a queued removal, read the itinerary again. Confirm the selection first. Related expenses remain in the budget. Contact the provider separately to cancel a reservation.
+
+### Editing trip details
+
+- To change a flight, pass the current `flight: "XY123 DEN-SEA"` and only the changed fields to `wanderlog_edit_flight`. For example, use `new_flight: "XY456"` and `arrive_time: "14:30"`. Changing carriers requires `airline_name`. When changing airports, check the returned airport names. These edits affect the itinerary only.
+- To move a standalone note with `wanderlog_move_block`, pass `block: "note: Bring tickets"`, `source_day: "day 1"` and `target_day: "day 2"`. The note goes to the end of day 2 unless you specify `position`, `before` or `after`. If another editor changes the note during the move, inspect the trip before retrying. The tool attempts to save a local itinerary backup with those edits and reports its ID.
+- To rename an item with `wanderlog_edit_checklist_item`, pass `checklist: "Packing"`, `item: "Camera"` and `new_text: "Camera and battery"`. Use `item_position` to distinguish duplicates. The checked state stays the same.
+- To review multiple visits, call `wanderlog_batch_annotate_places` with `trip_key`, `preview: true` and `edits: [{"place":"Station on day 1","start_time":"09:00"},{"place":"Museum","start_time":"10:15","duration_minutes":45,"append_note":"Bring tickets"}]`. Unknown fields such as `dry_run` are rejected. Repeat with `preview: false` to save. Each call resolves the current trip again. Use one edit per visit. Missing, ambiguous, repeated or invalid targets prevent the entire write. Check the trip before retrying an unverified write, especially when appending notes.
+- To schedule a 90-minute visit, pass `place: "Museum"` and `duration_minutes: 90` to `wanderlog_annotate_place`. The tool calculates the end time from the existing start or a supplied `start_time`. Omit `end_time` and include `overnight: true` if the visit crosses midnight.
+
+- Use `wanderlog_list_members` to find usernames for expenses. The list covers registered contributors and editors available in the trip data.
+- For map markers, use the exact list name or day number from `wanderlog_list_sections`, such as `section: "Places to visit"` or `day: "day 2"`. Day numbers include undated days. An ISO date works if it identifies one day. Supply a hex `color` like `#17b978`, an `icon` (`map-marker`, `bed`, `airplane`, `subway`, or `car`), or both.
+- Repayments record a ledger entry only. Use `from` and `to` usernames, a positive `amount` and ISO `currency`. Confirm an intentional repeat before setting `allow_duplicate: true`.
+- To remove a repayment, use the same members, amount and currency. If several match, `wanderlog_remove_payment` returns their timestamps without deleting anything. Pass `candidate_page: 1`, `2`, etc. to preview ten matches at a time. To delete one, omit `candidate_page` and pass its unique `paid_at`. If the timestamps do not distinguish the records, check the ledger in Wanderlog.
+- Pass `enabled: true` or `false` to `wanderlog_set_simplify_debt` to change the trip setting. The budget summary still reports each member's net balance separately by currency.
+- To move a checklist item, pass `checklist: "Packing"`, `item: "Passport"` and `position: 1` to `wanderlog_reorder_checklist_items`. To remove just that item, use `wanderlog_remove_checklist_item` with the same checklist and item. Both match exact text ignoring case and treating runs of whitespace, including line breaks, as a single space. For duplicates, also provide the current 1-based `item_position`. Select a checklist by exact title or `id:<blockId>`, optionally within a day.
+- To walk to the museum on day 2, call `wanderlog_set_travel_mode` with `day: "day 2"`, `place_ref: "Museum"` and `mode: "walking"`. The mode belongs to the destination and moves with it. Other options are `driving`, `transit` and `default` (clear the override). See the saved mode in the detailed trip view. If "First Avenue" could also mean the first stop containing "Avenue", use "1st First Avenue" to select the first occurrence of the full name.
+- To edit a rental car, pass `rental: "#1"` and the changed fields, e.g. `dropoff_time: "17:00"`, to `wanderlog_update_car_rental`. Count only rental cars in the full trip. An exact location, route (`Airport -> Downtown`) or `id:<id>` also works. An empty confirmation number clears it. This only changes the itinerary record. Contact the provider to change a reservation.
 
 Hotel and transit edits use separate indices in listing order across the full trip. Use `#2` for a hotel marked `[hotel #2]` in `wanderlog_get_trip`. For transit, count from the full trip listing because a day-filtered view can omit earlier bookings. A bare number can also match an exact name. Ambiguity and not-found errors list every booking of that type with its index where available. Hotels hidden from the trip listing require a usable `id:<id>` and have no index.
 
@@ -160,6 +258,14 @@ a list, for example `2nd Starbucks on day 3` or `Louvre in Places to visit`. Amb
 unknown days, and out-of-range positions return errors without submitting a mutation.
 
 ### Reordering places and custom lists
+
+Use `wanderlog_sort_day` with `trip_key` and `day` (for example, `day 2` or `2026-05-04`) to
+sort places by local start time. Places in the same minute keep their relative order.
+Notes, checklists and places with missing or invalid start times stay in their original slots.
+A month and day such as `Jan 1` works across calendar years when it matches one day.
+If several days match, use the day number from `wanderlog_list_sections`.
+Sorting requires a valid, unique section ID.
+An already sorted day requires no write.
 
 `wanderlog_reorder_places` changes one place's 1-based position within exactly one `section` or
 `day`. `wanderlog_reorder_sections` similarly changes one custom list's position among custom
@@ -303,6 +409,12 @@ Ask your agent: _"What trips do I have in Wanderlog?"_
 It should call `wanderlog_list_trips` and return your account's trips. If it fails, see [Troubleshooting](#troubleshooting) below.
 
 ## Configuration
+
+### Codex Cloud HTTP Secrets
+
+For the stdio server, bind an HTTP Secret to `WANDERLOG_COOKIE` and allow `wanderlog.com`. Store only the browser's **connect.sid value** in the vault, without the `connect.sid=` prefix. The server adds the prefix and passes the Cloud marker unchanged to the proxy for REST and WebSocket requests. Use Node.js 24.14+ with the Cloud HTTPS proxy enabled. In this mode the server enables Node's process-wide environment proxy support. Keep the marker out of MCP client authorization headers and local files.
+
+### WebSocket timeout
 
 Set `WANDERLOG_WS_TIMEOUT_MS` in the server environment to change the timeout for each WebSocket handshake, subscription, and submit acknowledgement. The default is 30,000 ms. For a large trip that takes several minutes to subscribe, try `300000`. Values must be decimal integers from 1 through 600000 ms (10 minutes). An invalid value stops startup with a configuration error.
 

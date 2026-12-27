@@ -119,7 +119,7 @@ export class RestClient {
 
   async getTripWithResources(tripKey: string): Promise<{ tripPlan: TripPlan; geos: Geo[] }> {
     const env = await this.readTrip(tripKey, true);
-    if (!env.tripPlan) {
+    if (env.success === false || !env.tripPlan) {
       throw new WanderlogNotFoundError("Trip", tripKey);
     }
     return { tripPlan: env.tripPlan, geos: env.resources?.geos ?? [] };
@@ -379,8 +379,16 @@ export class RestClient {
         language: "en",
       },
     });
-    if (!env.data) {
-      throw new WanderlogError("Trip creation returned no data", "create_failed");
+    if (
+      env.success !== true ||
+      typeof env.data?.key !== "string" ||
+      !/^[a-zA-Z0-9_-]+$/.test(env.data.key) ||
+      !Number.isSafeInteger(env.data.id)
+    ) {
+      throw new WanderlogError(
+        "Trip creation was not confirmed. Check your trip list before retrying.",
+        "create_failed",
+      );
     }
     return env.data;
   }
@@ -391,7 +399,81 @@ export class RestClient {
     });
   }
 
+  // Collaboration endpoints adapted from ajivatthamaka/wanderlog-mcp 5a43e2e (MIT).
+  private async collaboration<T>(
+    tripKey: string,
+    method: "GET" | "POST" | "DELETE",
+    action: string,
+    body?: unknown,
+  ) {
+    const result = await this.request<Envelope<{ data?: T }>>(
+      method,
+      `/api/tripPlans/${encodeURIComponent(tripKey)}/${action}`,
+      { body },
+    );
+    if (result.success !== true)
+      throw new WanderlogError(
+        "Wanderlog did not confirm the collaboration request.",
+        "collaboration_unverified",
+      );
+    return result.data;
+  }
+
+  async listInvites(tripKey: string) {
+    const data = await this.collaboration<unknown[]>(tripKey, "GET", "invites");
+    if (!Array.isArray(data))
+      throw new WanderlogError("Could not verify pending invites.", "invites_unverified");
+    return data;
+  }
+  async inviteEditor(tripKey: string, email: string, message: string) {
+    await this.collaboration(tripKey, "POST", "invite", {
+      invitees: [{ type: "email", email }],
+      message,
+    });
+  }
+  async removeCollaborator(tripKey: string, userId: number) {
+    await this.collaboration(tripKey, "DELETE", "collaborator", { userId });
+  }
+  async createViewKey(tripKey: string, showNotes: boolean, showReservations: boolean) {
+    const key = await this.collaboration<string>(tripKey, "POST", "shareKey", {
+      permissions: { showNotes, showReservations },
+    });
+    if (typeof key !== "string" || !/^[a-zA-Z0-9_-]+$/.test(key) || key === tripKey)
+      throw new WanderlogError(
+        "Wanderlog did not return a separate view link.",
+        "invalid_view_key",
+      );
+    return key;
+  }
+
+  // Copy endpoint documented by ajivatthamaka/wanderlog-mcp commit 5a43e2e (MIT).
+  async copyTrip(tripKey: string) {
+    const env = await this.request<Envelope<{ data?: { key: string; id: number; title: string } }>>(
+      "POST",
+      `/api/tripPlans/copy/${encodeURIComponent(tripKey)}`,
+      { body: {} },
+    );
+    if (
+      env.success !== true ||
+      typeof env.data?.key !== "string" ||
+      !/^[a-zA-Z0-9_-]+$/.test(env.data.key) ||
+      env.data.key === tripKey ||
+      !Number.isSafeInteger(env.data.id)
+    ) {
+      throw new WanderlogError(
+        "Wanderlog did not confirm a separate copy. Check your trip list before retrying.",
+        "copy_unverified",
+      );
+    }
+    return env.data;
+  }
+
   async deleteTrip(tripKey: string): Promise<void> {
-    await this.request<Envelope<{}>>("DELETE", `/api/tripPlans/${encodeURIComponent(tripKey)}`);
+    const result = await this.request<Envelope<{}>>(
+      "DELETE",
+      `/api/tripPlans/${encodeURIComponent(tripKey)}`,
+    );
+    if (result.success === false)
+      throw new WanderlogError("Trip deletion failed.", "delete_failed");
   }
 }

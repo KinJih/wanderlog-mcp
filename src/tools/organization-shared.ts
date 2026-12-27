@@ -69,7 +69,7 @@ export function resolvePlaceWithinSection(
     ...trip,
     itinerary: { ...trip.itinerary, sections: [sectionMatch.section] },
   };
-  const resolved = resolvePlaceRef(scopedTrip, placeRef);
+  const resolved = resolvePlaceRef(scopedTrip, placeRef, { checkOrdinalNames: true });
   if (resolved.kind === "none") throw new WanderlogNotFoundError("Place", placeRef);
   if (resolved.kind === "ambiguous") {
     const names = resolved.candidates

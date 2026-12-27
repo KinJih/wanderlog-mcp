@@ -1,6 +1,6 @@
 // Ported from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
 import { isDeepStrictEqual } from "node:util";
-import { WanderlogError } from "../errors.js";
+import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import type { Json0Op } from "../ot/apply.js";
 import type { Block, TripPlan } from "../types.js";
 
@@ -16,7 +16,7 @@ export function requireBookingBlockId(blockId: unknown): number {
   return blockId;
 }
 
-export function findBookingBlocksById(trip: TripPlan, blockId: number) {
+export function findBlocksById(trip: TripPlan, blockId: number) {
   const matches: Array<{ sectionIndex: number; blockIndex: number; block: Block }> = [];
   trip.itinerary.sections.forEach((section, sectionIndex) => {
     section.blocks.forEach((block, blockIndex) => {
@@ -27,7 +27,7 @@ export function findBookingBlocksById(trip: TripPlan, blockId: number) {
 }
 
 export function findBookingWriteTarget(trip: TripPlan, blockId: number) {
-  const [target, duplicate] = findBookingBlocksById(trip, blockId);
+  const [target, duplicate] = findBlocksById(trip, blockId);
   if (duplicate) {
     throw new WanderlogError(
       `Cannot edit booking: block ID ${blockId} is shared by multiple blocks in this trip.`,
@@ -65,4 +65,26 @@ export function patchObject(
   const path = [...base, parentKey];
   if (parent == null) return [setField(path, parent, Object.fromEntries(changes))];
   return changes.map(([key, value]) => setField([...path, key], parent[key], value));
+}
+
+// Treat local timestamps as wall clocks on a single scale. If a stored clock
+// is missing or unreadable, use the end of the range most favorable to the leg.
+function localTimestamp(date: string, time: string | undefined, fallback: string): number {
+  const timestamp = Date.parse(`${date}T${time ?? fallback}Z`);
+  return Number.isNaN(timestamp) ? Date.parse(`${date}T${fallback}Z`) : timestamp;
+}
+
+export function validateLocalReversal(
+  depart: { date?: string; time?: string },
+  arrive: { date?: string; time?: string },
+) {
+  if (!depart.date || !arrive.date) return;
+  // UTC-12 to UTC+14 spans 26 hours.
+  const earliestDeparture = localTimestamp(depart.date, depart.time, "00:00");
+  const latestArrival = localTimestamp(arrive.date, arrive.time, "23:59");
+  if (earliestDeparture - latestArrival > 26 * 60 * 60 * 1000) {
+    throw new WanderlogValidationError(
+      "Local arrival cannot precede departure by more than 26 hours. Check the dates and times.",
+    );
+  }
 }

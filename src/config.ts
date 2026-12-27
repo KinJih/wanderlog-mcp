@@ -1,7 +1,10 @@
+import https from "node:https";
+import * as http from "node:http";
 import { WanderlogValidationError } from "./errors.js";
 
 export type Config = {
   cookieHeader: string;
+  wsAgent?: https.Agent;
   baseUrl: string;
   wsBaseUrl: string;
   userAgent: string;
@@ -41,6 +44,12 @@ export function normalizeCookie(raw: string): string {
     );
   }
 
+  if (trimmed.includes("__SECRET[")) {
+    throw new WanderlogValidationError(
+      "HTTP Secret markers are only supported via WANDERLOG_COOKIE.",
+    );
+  }
+
   if (trimmed.includes("connect.sid=")) {
     return trimmed;
   }
@@ -55,6 +64,33 @@ export function normalizeCookie(raw: string): string {
   );
 }
 
+// Cloud replaces this opaque marker in outbound headers for allowlisted hosts.
+// Only trust it in the server environment, never as an incoming MCP credential.
+const HTTP_SECRET = /^__SECRET\[codex_secret_[a-f0-9]{32}\]__$/;
+let proxyConfigured = false;
+
+function environmentCredentials(
+  raw: string,
+  env: NodeJS.ProcessEnv,
+): Pick<Config, "cookieHeader" | "wsAgent"> {
+  const value = raw.trim();
+  if (!HTTP_SECRET.test(value)) return { cookieHeader: normalizeCookie(raw) };
+
+  // Both fetch and ws (via https.request) must use the Cloud egress proxy.
+  if (env === process.env && !proxyConfigured && (env.HTTPS_PROXY || env.https_proxy)) {
+    if ("setGlobalProxyFromEnv" in http && typeof http.setGlobalProxyFromEnv === "function") {
+      http.setGlobalProxyFromEnv();
+      proxyConfigured = true;
+    } else if (!process.execArgv.includes("--use-env-proxy") && env.NODE_USE_ENV_PROXY !== "1") {
+      throw new WanderlogValidationError(
+        "HTTP Secrets require Node.js with environment proxy support. Use Node.js 24.14+.",
+      );
+    }
+  }
+  // ws supplies createConnection, so it needs an explicit proxy-aware agent.
+  return { cookieHeader: `connect.sid=${value}`, wsAgent: https.globalAgent };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const raw = env.WANDERLOG_COOKIE;
   if (!raw) {
@@ -65,7 +101,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
 
   return {
-    cookieHeader: normalizeCookie(raw),
+    ...environmentCredentials(raw, env),
     backupDir: env.WANDERLOG_BACKUP_DIR,
     baseUrl: env.WANDERLOG_BASE_URL ?? "https://wanderlog.com",
     wsBaseUrl: env.WANDERLOG_WS_BASE_URL ?? "wss://wanderlog.com",

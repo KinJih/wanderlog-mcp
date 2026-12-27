@@ -82,9 +82,14 @@ export function resolveDay(trip: TripPlan, ref: string): Section {
         'Try a format like "day 2", "May 4", or "2026-05-04".',
       );
     }
-    const year = new Date(trip.startDate).getUTCFullYear();
-    const iso = `${year}-${pad(month)}-${pad(day)}`;
-    const section = daySections.find((s) => s.date === iso);
+    const suffix = `-${pad(month)}-${pad(day)}`;
+    const matches = daySections.filter((s) => s.date?.endsWith(suffix));
+    if (matches.length > 1) {
+      throw new WanderlogValidationError(
+        `Multiple days match "${ref}". Specify a day number or a unique YYYY-MM-DD date.`,
+      );
+    }
+    const [section] = matches;
     if (!section) {
       throw outOfRange(trip, `${monthName} ${day} is not in this trip`);
     }
@@ -115,4 +120,22 @@ function outOfRange(trip: TripPlan, detail: string): WanderlogValidationError {
       `Call wanderlog_get_trip with trip_key "${trip.key}" (no day filter) to see the available dates, then retry with a valid day.`,
     ],
   });
+}
+
+export function resolveListedDay(trip: TripPlan, day: string) {
+  // list_sections numbers every dayPlan, even those without a date.
+  const days = trip.itinerary.sections.filter((s) => s.mode === "dayPlan");
+  const ordinal = /^(?:day\s*)?(\d+)$/i.exec(day.trim());
+  if (ordinal) {
+    const target = days[Number(ordinal[1]) - 1];
+    if (!target)
+      throw new WanderlogValidationError("Choose a day number from wanderlog_list_sections.");
+    return target;
+  }
+  const target = resolveDay(trip, day);
+  if (days.filter((s) => s.date === target.date).length !== 1)
+    throw new WanderlogValidationError(
+      "Several days share this date. Specify a day number from wanderlog_list_sections.",
+    );
+  return target;
 }

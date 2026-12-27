@@ -13,7 +13,7 @@ import {
   type TransitBlock,
   type TripPlan,
 } from "../types.js";
-import { isValidDate } from "./shared.js";
+import { isValidDate, localClockMinutes as minutes } from "./shared.js";
 
 export const checkConflictsInputSchema = {
   trip_key: z.string().min(1).describe("The Wanderlog trip key."),
@@ -56,16 +56,6 @@ function bounded(value: unknown) {
   if (typeof value !== "string" && typeof value !== "number") return "";
   const text = String(value);
   return (text.length > 120 ? text.slice(0, 117) + "..." : text).replace(/[\r\n]/g, " ");
-}
-
-function minutes(value?: string): number | undefined {
-  if (typeof value !== "string") return;
-  const match =
-    /^(?:(\d{4}-\d{2}-\d{2})T)?([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?$/.exec(
-      value,
-    );
-  if (!match || (match[1] && !isValidDate(match[1]))) return;
-  return Number(match[2]) * 60 + Number(match[3]);
 }
 
 // UTC midnight gives local calendar days a fixed spacing across DST changes.

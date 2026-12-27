@@ -17,7 +17,7 @@ import type {
   TransitEndpoint,
   TripPlan,
 } from "../types.js";
-import { isPlaceBlock } from "../types.js";
+import { isChecklistBlock, isPlaceBlock } from "../types.js";
 
 /**
  * Per-trip mutex — serializes submits against the same trip so concurrent
@@ -179,6 +179,30 @@ async function submitWithRateLimitRetry(
 /** Wanderlog block IDs are 9-digit numeric. Sections use the same format. */
 export function generateBlockId(): number {
   return Math.floor(Math.random() * 1_000_000_000);
+}
+
+export function createIdAllocator(trip: TripPlan) {
+  const used = new Set<number>();
+  for (const expense of trip.itinerary.budget?.expenses ?? []) {
+    if (typeof expense.blockId === "number") used.add(expense.blockId);
+  }
+  for (const section of trip.itinerary.sections) {
+    used.add(section.id);
+    for (const b of section.blocks) {
+      used.add(b.id);
+      if (isChecklistBlock(b)) for (const item of b.items) used.add(item.id);
+    }
+  }
+  return () => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const id = generateBlockId();
+      if (!used.has(id)) {
+        used.add(id);
+        return id;
+      }
+    }
+    throw new WanderlogValidationError("Could not allocate independent IDs. No changes made.");
+  };
 }
 
 /**
@@ -347,6 +371,7 @@ export function resolveListRef(
   }
 
   const wanted = canonicalWords(ref);
+  if (!wanted.length) return { kind: "none" };
   const scored = lists.map((list) => ({ ...list, words: canonicalWords(list.heading) }));
 
   const wantedKey = wanted.join(" ");
@@ -460,6 +485,7 @@ export function buildPlaceBlock(
   place: PlaceData,
   userId: number,
   extras: {
+    id?: number;
     hotel?: {
       checkIn: string;
       checkOut: string;
@@ -471,7 +497,7 @@ export function buildPlaceBlock(
   } = {},
 ): PlaceBlock {
   const base: Record<string, unknown> = {
-    id: generateBlockId(),
+    id: extras.id ?? generateBlockId(),
     type: "place",
     place,
     text: { ops: [{ insert: "\n" }] },
@@ -968,24 +994,17 @@ export function buildNoteAppendDelta(
   text: string,
 ): Array<Record<string, unknown>> {
   const before = normalizeNote(deltaPlainText(existing));
-  if (before.trim() === "") return buildNoteReplaceDelta(existing, text);
+  const hasEmbed = existing?.ops?.some((op) => typeof op.insert === "object" && op.insert !== null);
+  if (!hasEmbed && before.trim() === "") return buildNoteReplaceDelta(existing, text);
 
   const lastOp = existing?.ops?.at(-1);
   const keepsTerminator = typeof lastOp?.insert === "string" && lastOp.insert.endsWith("\n");
   const length = quillLength(existing);
   const ops: DeltaOp[] = [{ retain: keepsTerminator ? length - 1 : length }];
-  const separator = appendSeparator(before, text);
+  const separator = before ? appendSeparator(before, text) : "";
   ops.push(...markdownToDelta(`${separator}${normalizeNote(text)}`, { blocks: false }));
   if (!keepsTerminator) ops.push({ insert: "\n" });
   return ops;
-}
-
-/** Plain text a note has after buildNoteAppendDelta. */
-export function appendedNotePlainText(existing: QuillDelta | undefined, text: string): string {
-  const before = normalizeNote(deltaPlainText(existing));
-  const added = deltaPlainText(markdownToDelta(normalizeNote(text), { blocks: false }));
-  if (before.trim() === "") return normalizeNote(deltaPlainText(markdownToDelta(text)));
-  return `${before}${appendSeparator(before, text)}${added}`;
 }
 
 function appendSeparator(before: string, text: string): string {
@@ -995,4 +1014,15 @@ function appendSeparator(before: string, text: string): string {
 /** Note text as a fresh Quill document, with the trailing newline Quill expects. */
 export function buildNoteDelta(text: string | undefined): QuillDelta {
   return { ops: text ? markdownToDelta(`${text}\n`) : [{ insert: "\n" }] };
+}
+
+// Preserve displayed local time even for ISO timestamps with offsets.
+export function localClockMinutes(value?: string): number | undefined {
+  if (typeof value !== "string") return;
+  const match =
+    /^(?:(\d{4}-\d{2}-\d{2})T)?([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?$/.exec(
+      value,
+    );
+  if (!match || (match[1] && !isValidDate(match[1]))) return;
+  return Number(match[2]) * 60 + Number(match[3]);
 }

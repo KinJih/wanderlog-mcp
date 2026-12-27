@@ -2,6 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createContext, type AppContext } from "../../src/context.ts";
 import { addCarRental } from "../../src/tools/add-car-rental.ts";
 import { addTransit } from "../../src/tools/add-transit.ts";
+import { updateCarRental } from "../../src/tools/update-transit.ts";
+import { isRentalCarBlock } from "../../src/types.ts";
 import { createTrip } from "../../src/tools/create-trip.ts";
 
 /**
@@ -112,6 +114,28 @@ describe("Transit & rental-car tools (live round-trip)", () => {
     const rental = trip.itinerary.sections.find((s) => s.type === "rentalCars");
     expect(rental).toBeDefined();
     expect(rental!.blocks.some((b) => b.type === "rentalCar")).toBe(true);
+  }, 30_000);
+
+  it("persists rental changes on the original booking", async () => {
+    const trip_key = tripKey!;
+    const readCar = async () =>
+      (await ctx.rest.getTrip(trip_key)).itinerary.sections
+        .flatMap((s) => s.blocks)
+        .find(isRentalCarBlock)!;
+    const original = await readCar();
+    const result = await updateCarRental(ctx, {
+      trip_key,
+      rental: "#1",
+      dropoff_time: "13:45",
+      confirmation_number: "CAR-2",
+    });
+    expect(result.isError).toBeFalsy();
+    expect(await readCar()).toMatchObject({
+      id: original.id,
+      pickUp: original.pickUp,
+      dropOff: { ...original.dropOff, time: "13:45" },
+      confirmationNumber: "CAR-2",
+    });
   }, 30_000);
 
   it("rejects an arrival before departure without mutating the trip", async () => {

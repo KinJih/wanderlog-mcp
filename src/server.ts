@@ -3,8 +3,82 @@
 // Adapted from lgf2111/wanderlog-mcp commit 796ee53 (MIT).
 // Booking editor registration adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT).
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import {
+  removeBooking,
+  removeBookingInputSchema,
+  removeBookingDescription,
+} from "./tools/remove-booking.js";
+import { copyTrip, copyTripInputSchema, copyTripDescription } from "./tools/copy-trip.js";
+import {
+  copyBlock,
+  copyBlockInputSchema,
+  copyBlockDescription,
+  copyDay,
+  copyDayInputSchema,
+  copyDayDescription,
+} from "./tools/copy-itinerary.js";
+import type { ToolResult } from "./types.js";
+import {
+  listCollaborators,
+  listCollaboratorsInputSchema,
+  listCollaboratorsDescription,
+  inviteCollaborator,
+  inviteCollaboratorInputSchema,
+  inviteCollaboratorDescription,
+  removeCollaborator,
+  removeCollaboratorInputSchema,
+  removeCollaboratorDescription,
+  getViewLink,
+  getViewLinkInputSchema,
+  getViewLinkDescription,
+} from "./tools/collaboration.js";
+import {
+  listTripMedia,
+  listTripMediaInputSchema,
+  listTripMediaDescription,
+  updateTripMedia,
+  updateTripMediaInputSchema,
+  updateTripMediaDescription,
+} from "./tools/trip-media.js";
 import type { AppContext } from "./context.js";
+import {
+  setSectionStyle,
+  setSectionStyleDescription,
+  setSectionStyleInputSchema,
+} from "./tools/set-section-style.js";
+import {
+  addPayment,
+  addPaymentDescription,
+  addPaymentInputSchema,
+  removePayment,
+  removePaymentDescription,
+  removePaymentInputSchema,
+  setSimplifyDebt,
+  setSimplifyDebtDescription,
+  setSimplifyDebtInputSchema,
+} from "./tools/payments.js";
 import { VERSION } from "./version.js";
+import {
+  setTravelMode,
+  setTravelModeDescription,
+  setTravelModeInputSchema,
+} from "./tools/set-travel-mode.js";
+import {
+  editChecklistItem,
+  editChecklistItemInputSchema,
+  editChecklistItemDescription,
+  removeChecklistItem,
+  removeChecklistItemDescription,
+  removeChecklistItemInputSchema,
+  reorderChecklistItems,
+  reorderChecklistItemsDescription,
+  reorderChecklistItemsInputSchema,
+} from "./tools/checklist-items.js";
+import {
+  listMembers,
+  listMembersDescription,
+  listMembersInputSchema,
+} from "./tools/list-members.js";
 import {
   addChecklist,
   addChecklistDescription,
@@ -24,6 +98,8 @@ import {
 import { addExpense, addExpenseDescription, addExpenseInputSchema } from "./tools/add-expense.js";
 import {
   annotatePlace,
+  batchAnnotatePlaces,
+  batchAnnotatePlacesInputSchema,
   annotatePlaceDescription,
   annotatePlaceInputSchema,
 } from "./tools/annotate-place.js";
@@ -34,6 +110,8 @@ import {
   updateHotelInputSchema,
 } from "./tools/update-hotel.js";
 import { addNote, addNoteDescription, addNoteInputSchema } from "./tools/add-note.js";
+import { batchAddPlaces, batchAddPlacesInputSchema } from "./tools/batch-add-places.js";
+import { shiftTripDates, shiftTripDatesInputSchema } from "./tools/shift-trip-dates.js";
 import { addPlace, addPlaceDescription, addPlaceInputSchema } from "./tools/add-place.js";
 import {
   checkConflicts,
@@ -143,6 +221,7 @@ import {
   listSectionsDescription,
   listSectionsInputSchema,
 } from "./tools/list-sections.js";
+import { sortDay, sortDayDescription, sortDayInputSchema } from "./tools/sort-day.js";
 import {
   reorderPlaces,
   reorderPlacesDescription,
@@ -158,6 +237,9 @@ import {
   updateTransit,
   updateTransitDescription,
   updateTransitInputSchema,
+  updateCarRental,
+  updateCarRentalDescription,
+  updateCarRentalInputSchema,
 } from "./tools/update-transit.js";
 import {
   addCarRental,
@@ -195,10 +277,7 @@ const AUTH_ERROR_RESPONSE = {
   isError: true,
 };
 
-type ToolHandler = (args: Record<string, unknown>) => Promise<{
-  content: { type: "text"; text: string }[];
-  isError?: boolean;
-}>;
+type ToolHandler = (args: Record<string, unknown>) => Promise<ToolResult>;
 
 const lazyAuthAttempts = new WeakMap<AppContext, Promise<boolean>>();
 
@@ -246,7 +325,7 @@ of places. A complete itinerary uses these building blocks:
      context, multi-stop transit directions, or day-level tips not about a specific place.
      Do NOT use add_note for per-place context — use the "note" param on add_place instead.
      Notes append to the end of the day; pass "after"/"before" (a place, or "note: <text>")
-     or "position" to put one between existing stops. wanderlog_move_block reorders notes too.
+     or "position" to put one between existing stops. Use wanderlog_move_block with target_day to move a standalone note between days.
   3. wanderlog_add_hotel — one hotel block covering the full stay. When the user wants to
      compare hotels by price or filter by amenities/rating, call wanderlog_search_hotels
      FIRST — it returns ranked offers across airbnb/expedia/google/kayak with per-vendor
@@ -256,7 +335,8 @@ of places. A complete itinerary uses these building blocks:
      return ticket, travel insurance) and per-day checklists for days that need advance prep
   5. wanderlog_add_expense — add estimated costs for meals, entrance fees, transport passes.
      Link each expense to its place for budget tracking.
-  6. wanderlog_annotate_place — update an existing place with a note, start/end time, or both.
+  6. wanderlog_annotate_place — update place notes, times or duration_minutes.
+     Use wanderlog_batch_annotate_places for multiple visits, with preview: true to review first.
      Use append_note to add to a note someone already wrote instead of rewriting it.
   7. wanderlog_search_guides + wanderlog_get_guide — when the user wants inspiration ("give
      me an itinerary I can copy", "what guides exist for Vietnam"), call search_guides FIRST
@@ -266,12 +346,13 @@ of places. A complete itinerary uses these building blocks:
   8. wanderlog_add_transit — ferry / bus / train legs between places (carrier, from/to, dates,
      times). wanderlog_add_car_rental — a rental car with pick-up and drop-off locations/times.
   9. wanderlog_add_flight — one flight leg per call (code, airline, IATA airports, times) to
-     the Flights section; wanderlog_edit_flight changes a flight's date and time in place.
+     the Flights section; wanderlog_edit_flight changes flight details in place.
   10. wanderlog_list_sections shows a trip's lists, days and item counts.
      wanderlog_move_place moves existing places between lists and days without losing
      metadata (pass place_refs to move many at once, atomically). wanderlog_reorder_places
      changes a place's position within one container; wanderlog_reorder_sections changes the
-     order of custom lists. Never guess when a place or section reference is ambiguous —
+     order of custom lists. wanderlog_sort_day sorts timed places by local start time.
+     Never guess when a place or section reference is ambiguous —
      refine it with an ordinal, "on day N" or "in <list>" first.
 
 Example add_place call with all features:
@@ -281,6 +362,17 @@ Example add_place call with all features:
     start_time: "08:30", end_time: "10:00")
 
 Places without notes and times are just pins on a map. Rich places make an itinerary useful.
+
+SHARING AND MEDIA:
+  For viewing, use wanderlog_get_view_link and only include notes or reservations the user requested.
+  Never give an edit link to a viewer. Check wanderlog_list_collaborators for editor usernames.
+  Confirm the exact recipient before sending an invitation or removing an editor.
+  Use wanderlog_list_trip_media before updating any photo or attachment.
+
+COPYING AND REMOVING:
+  Use wanderlog_copy_block for a place or note and wanderlog_copy_day for all stops on a day.
+  wanderlog_copy_trip makes a separate trip, which can include booking and expense data.
+  wanderlog_remove_booking only removes a record from the itinerary. Provider bookings stay active.
 
 JOURNALING (a trip's travelogue of places the user actually visited):
   wanderlog_list_journal / add_journal / edit_journal / remove_journal manage the journal.
@@ -335,6 +427,19 @@ export function buildServer(ctx: AppContext): McpServer {
   );
 
   server.registerTool(
+    "wanderlog_set_travel_mode",
+    {
+      title: "Set the travel mode to a stop",
+      description: setTravelModeDescription,
+      inputSchema: setTravelModeInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    requireAuth(ctx, async (args) =>
+      setTravelMode(ctx, args as Parameters<typeof setTravelMode>[1]),
+    ),
+  );
+
+  server.registerTool(
     "wanderlog_get_travel_times",
     {
       title: "Get itinerary travel times and distances",
@@ -345,6 +450,128 @@ export function buildServer(ctx: AppContext): McpServer {
     requireAuth(ctx, async (args) =>
       getTravelTimes(ctx, args as Parameters<typeof getTravelTimes>[1]),
     ),
+  );
+
+  server.registerTool(
+    "wanderlog_list_collaborators",
+    {
+      title: "List editors and pending invitations",
+      description: listCollaboratorsDescription,
+      inputSchema: listCollaboratorsInputSchema,
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+    },
+    requireAuth(ctx, async (args) =>
+      listCollaborators(ctx, args as Parameters<typeof listCollaborators>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_invite_collaborator",
+    {
+      title: "Invite one trip editor",
+      description: inviteCollaboratorDescription,
+      inputSchema: inviteCollaboratorInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    },
+    requireAuth(ctx, async (args) =>
+      inviteCollaborator(ctx, args as Parameters<typeof inviteCollaborator>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_remove_collaborator",
+    {
+      title: "Remove a trip editor",
+      description: removeCollaboratorDescription,
+      inputSchema: removeCollaboratorInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    },
+    requireAuth(ctx, async (args) =>
+      removeCollaborator(ctx, args as Parameters<typeof removeCollaborator>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_get_view_link",
+    {
+      title: "Choose view link permissions",
+      description: getViewLinkDescription,
+      inputSchema: getViewLinkInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    },
+    requireAuth(ctx, async (args) => getViewLink(ctx, args as Parameters<typeof getViewLink>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_list_trip_media",
+    {
+      title: "List itinerary photos and attachments",
+      description: listTripMediaDescription,
+      inputSchema: listTripMediaInputSchema,
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+    },
+    requireAuth(ctx, async (args) =>
+      listTripMedia(ctx, args as Parameters<typeof listTripMedia>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_update_trip_media",
+    {
+      title: "Manage itinerary photos and attachments",
+      description: updateTripMediaDescription,
+      inputSchema: updateTripMediaInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+    },
+    requireAuth(ctx, async (args) =>
+      updateTripMedia(ctx, args as Parameters<typeof updateTripMedia>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_remove_booking",
+    {
+      title: "Remove an itinerary booking",
+      description: removeBookingDescription,
+      inputSchema: removeBookingInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+    },
+    requireAuth(ctx, async (args) =>
+      removeBooking(ctx, args as Parameters<typeof removeBooking>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_copy_trip",
+    {
+      title: "Duplicate a Wanderlog trip",
+      description: copyTripDescription,
+      inputSchema: copyTripInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    requireAuth(ctx, async (args) => copyTrip(ctx, args as Parameters<typeof copyTrip>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_copy_block",
+    {
+      title: "Copy a place or note",
+      description: copyBlockDescription,
+      inputSchema: copyBlockInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    requireAuth(ctx, async (args) => copyBlock(ctx, args as Parameters<typeof copyBlock>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_copy_day",
+    {
+      title: "Copy a day’s itinerary",
+      description: copyDayDescription,
+      inputSchema: copyDayInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    requireAuth(ctx, async (args) => copyDay(ctx, args as Parameters<typeof copyDay>[1])),
   );
 
   server.registerTool(
@@ -366,6 +593,87 @@ export function buildServer(ctx: AppContext): McpServer {
       annotations: { destructiveHint: true },
     },
     requireAuth(ctx, async (args) => restoreTrip(ctx, args as Parameters<typeof restoreTrip>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_set_section_style",
+    {
+      title: "Set section markers",
+      description: setSectionStyleDescription,
+      inputSchema: setSectionStyleInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    requireAuth(ctx, async (args) =>
+      setSectionStyle(ctx, args as Parameters<typeof setSectionStyle>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_add_payment",
+    {
+      title: "Record a repayment",
+      description: addPaymentDescription,
+      inputSchema: addPaymentInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+    },
+    requireAuth(ctx, async (args) => addPayment(ctx, args as Parameters<typeof addPayment>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_remove_payment",
+    {
+      title: "Remove a repayment",
+      description: removePaymentDescription,
+      inputSchema: removePaymentInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+    },
+    requireAuth(ctx, async (args) =>
+      removePayment(ctx, args as Parameters<typeof removePayment>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_set_simplify_debt",
+    {
+      title: "Set debt simplification",
+      description: setSimplifyDebtDescription,
+      inputSchema: setSimplifyDebtInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    requireAuth(ctx, async (args) =>
+      setSimplifyDebt(ctx, args as Parameters<typeof setSimplifyDebt>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_list_members",
+    {
+      title: "List registered trip members",
+      description: listMembersDescription,
+      inputSchema: listMembersInputSchema,
+      annotations: { readOnlyHint: true, destructiveHint: false },
+    },
+    requireAuth(ctx, async (args) => listMembers(ctx, args as Parameters<typeof listMembers>[1])),
   );
 
   server.registerTool(
@@ -457,6 +765,44 @@ export function buildServer(ctx: AppContext): McpServer {
   );
 
   server.registerTool(
+    "wanderlog_batch_add_places",
+    {
+      title: "Add multiple places",
+      description:
+        "Append places in input order to days or Places to visit in one write. Ambiguous matches reject the entire batch. Preview by default, set preview to false to apply.",
+      inputSchema: batchAddPlacesInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
+    },
+    requireAuth(ctx, async (args) =>
+      batchAddPlaces(ctx, args as Parameters<typeof batchAddPlaces>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_shift_trip_dates",
+    {
+      title: "Shift a trip by calendar days",
+      description:
+        "Move all itinerary days and dated hotel, flight, transit and rental car records together. Changes Wanderlog only. Actual reservations are unchanged. Preview by default, set preview to false to apply.",
+      inputSchema: shiftTripDatesInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+    },
+    requireAuth(ctx, async (args) =>
+      shiftTripDates(ctx, args as Parameters<typeof shiftTripDates>[1]),
+    ),
+  );
+
+  server.registerTool(
     "wanderlog_add_place",
     {
       title: "Add a place to a Wanderlog trip",
@@ -504,6 +850,19 @@ export function buildServer(ctx: AppContext): McpServer {
       inputSchema: addChecklistInputSchema,
     },
     requireAuth(ctx, async (args) => addChecklist(ctx, args as Parameters<typeof addChecklist>[1])),
+  );
+
+  server.registerTool(
+    "wanderlog_batch_annotate_places",
+    {
+      title: "Preview or update multiple place visits",
+      description:
+        "Set times, durations and notes on 1–50 distinct existing visits in one write. Uses annotate_place references and timing rules. Set preview: true to review without writing. Invalid or ambiguous edits prevent the entire submission.",
+      inputSchema: batchAnnotatePlacesInputSchema,
+    },
+    requireAuth(ctx, async (args) =>
+      batchAnnotatePlaces(ctx, args as Parameters<typeof batchAnnotatePlaces>[1]),
+    ),
   );
 
   server.registerTool(
@@ -596,7 +955,7 @@ export function buildServer(ctx: AppContext): McpServer {
   server.registerTool(
     "wanderlog_move_block",
     {
-      title: "Move a block within its itinerary section",
+      title: "Reorder a block or move a note between days",
       description: moveBlockDescription,
       inputSchema: moveBlockInputSchema,
     },
@@ -634,6 +993,45 @@ export function buildServer(ctx: AppContext): McpServer {
     },
     requireAuth(ctx, async (args) =>
       addChecklistItem(ctx, args as Parameters<typeof addChecklistItem>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_edit_checklist_item",
+    {
+      title: "Replace checklist item text",
+      description: editChecklistItemDescription,
+      inputSchema: editChecklistItemInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+    },
+    requireAuth(ctx, async (args) =>
+      editChecklistItem(ctx, args as Parameters<typeof editChecklistItem>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_remove_checklist_item",
+    {
+      title: "Remove one checklist item",
+      description: removeChecklistItemDescription,
+      inputSchema: removeChecklistItemInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+    },
+    requireAuth(ctx, async (args) =>
+      removeChecklistItem(ctx, args as Parameters<typeof removeChecklistItem>[1]),
+    ),
+  );
+
+  server.registerTool(
+    "wanderlog_reorder_checklist_items",
+    {
+      title: "Move an item within a checklist",
+      description: reorderChecklistItemsDescription,
+      inputSchema: reorderChecklistItemsInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    },
+    requireAuth(ctx, async (args) =>
+      reorderChecklistItems(ctx, args as Parameters<typeof reorderChecklistItems>[1]),
     ),
   );
 
@@ -820,6 +1218,22 @@ export function buildServer(ctx: AppContext): McpServer {
   );
 
   server.registerTool(
+    "wanderlog_sort_day",
+    {
+      title: "Sort a day by start time",
+      description: sortDayDescription,
+      inputSchema: sortDayInputSchema,
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    requireAuth(ctx, async (args) => sortDay(ctx, args as Parameters<typeof sortDay>[1])),
+  );
+
+  server.registerTool(
     "wanderlog_reorder_sections",
     {
       title: "Reorder custom lists",
@@ -870,6 +1284,19 @@ export function buildServer(ctx: AppContext): McpServer {
   );
 
   server.registerTool(
+    "wanderlog_update_car_rental",
+    {
+      title: "Update a rental car in the itinerary",
+      description: updateCarRentalDescription,
+      inputSchema: updateCarRentalInputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    },
+    requireAuth(ctx, async (args) =>
+      updateCarRental(ctx, args as Parameters<typeof updateCarRental>[1]),
+    ),
+  );
+
+  server.registerTool(
     "wanderlog_add_flight",
     {
       title: "Add a flight",
@@ -898,14 +1325,14 @@ export function buildServer(ctx: AppContext): McpServer {
   server.registerTool(
     "wanderlog_edit_flight",
     {
-      title: "Edit a flight's departure/arrival date and time",
+      title: "Edit an itinerary flight and booking details",
       description: editFlightDescription,
       inputSchema: editFlightInputSchema,
       annotations: {
         readOnlyHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         idempotentHint: true,
-        openWorldHint: false,
+        openWorldHint: true,
       },
     },
     requireAuth(ctx, async (args) => editFlight(ctx, args as Parameters<typeof editFlight>[1])),

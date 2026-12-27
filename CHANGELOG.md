@@ -6,6 +6,67 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `wanderlog_batch_annotate_places` previews or applies notes and scheduling changes to up to 50 existing visits in a single submission.
+- The stdio server supports Codex Cloud HTTP Secrets for Wanderlog REST and ShareDB WebSocket authentication.
+- `wanderlog_batch_add_places` validates and appends multiple places in order. `wanderlog_shift_trip_dates` moves days and booking records together. Both preview by default and write only with `preview: false`.
+- `wanderlog_sort_day` sorts timed places within one day by local start time while preserving untimed positions and ties. Based on [upstream PR #112](https://github.com/shaikhspeare/wanderlog-mcp/pull/112).
+
+### Fixed
+
+- Month and day references such as `Jan 1` now match itinerary dates across calendar years. Ambiguous matches require a day number or a unique full date.
+- Place edits preserve image-only notes when appending, verify Markdown lists and final time ranges, and respect list boundaries even when section IDs repeat. Batch edits reject unknown preview flags.
+- `wanderlog_sort_day` checks the day’s section ID before writing and again when verifying the saved order.
+
+## [0.7.0] - 2026-12-19
+
+### Added
+
+- `wanderlog_list_collaborators`, `wanderlog_invite_collaborator` and `wanderlog_remove_collaborator` manage trip editors. `wanderlog_get_view_link` lets the owner choose whether to include notes and reservations. Collaboration endpoints adapted from ajivatthamaka/wanderlog-mcp commit 5a43e2e (MIT).
+- `wanderlog_list_trip_media` and `wanderlog_update_trip_media` list, reorder and detach itinerary media. Places can also refresh suggested photos without replacing existing photos.
+- `wanderlog_remove_booking` removes an itinerary record for a hotel, transit leg, rental car or flight while keeping expenses.
+- `wanderlog_copy_block` copies a place or note to a day or list. `wanderlog_copy_day` inserts a day's stops, notes and checklists together.
+- `wanderlog_copy_trip` creates a separate trip using Wanderlog's copy endpoint and optionally renames it. The copy and booking workflows draw on ajivatthamaka/wanderlog-mcp commit 5a43e2e (MIT).
+- `wanderlog_edit_flight` now edits the flight code, airline, airport pins, confirmation number, travelers and notes alongside dates and times. Detailed trip views show flight notes.
+- `wanderlog_move_block` moves standalone notes between itinerary days while preserving their formatting and attachments.
+- `wanderlog_edit_checklist_item` replaces one item's text without changing its checked state.
+- `wanderlog_annotate_place` accepts `duration_minutes` to calculate the end time of a visit.
+
+### Fixed
+
+- Collaborator lists no longer label all invitation records as pending. An ID alone does not establish acceptance status.
+- Editor invitations now send an email recipient object matching the Wanderlog web client. Earlier requests used plain strings and could return success without creating an invitation record.
+- Editor invitations now require a matching recipient before reporting success. The tool does not retry an unverified send.
+- `wanderlog_get_trip_url` no longer falls back to the edit key when a view or suggestion link is unavailable or malformed.
+- Collaborator tools stop before sending duplicate invitations or removing an editor whose identity is ambiguous.
+- Media updates reject stale block positions and verify the resulting media list, including removal of the last attachment. Unsupported media in one block no longer prevents listing the others.
+- Queued booking removals stop if an index now selects another record. Copy operations check destination changes, avoid IDs retained by expenses and validate trip copy responses.
+- Flight edits reject known non-airport locations, matching endpoint pins and duplicate legs with differently formatted flight codes.
+- Checklist and place references use the day numbers from the section list. Ambiguous ordinal names and repeated dates require clarification.
+- Cross-day note moves now flag concurrent edits to the note and attempt to save a local recovery backup.
+
+## [0.6.0] - 2026-12-19
+
+### Added
+
+- `wanderlog_set_section_style` edits marker colors and icons for lists and days.
+- `wanderlog_add_payment` and `wanderlog_remove_payment` record and remove repayments between registered members. Unfiltered expense lists show full payment timestamps to distinguish duplicates.
+- `wanderlog_set_simplify_debt` changes the trip's debt simplification setting.
+
+- `wanderlog_remove_checklist_item` and `wanderlog_reorder_checklist_items` remove and move individual checklist items by exact text.
+- `wanderlog_list_members` lists registered contributors and editors for expense splitting.
+- `wanderlog_set_travel_mode` saves or clears the travel mode for a destination on a given day. Detailed trip views include the saved mode.
+- `wanderlog_update_car_rental` edits pickup and drop-off locations, dates, times and the confirmation number in the itinerary.
+
+### Fixed
+
+- Section markers follow the names and day numbers in `wanderlog_list_sections`, including the default list and undated days. Repeated dates require a day number.
+- Repayment matching uses currency precision. Removal shows matching timestamps and supports read-only previews with `candidate_page`. Unrelated concurrent payments no longer cause a verification error.
+
+- Checklist item edits now match the whitespace shown in trip views and require a position for duplicate text.
+- Setting travel mode and reordering places now require clarification when a full name such as First Avenue and an ordinal would select different stops.
+
 ## [0.5.0] - 2026-12-14
 
 ### Added
@@ -131,7 +192,9 @@ Upstream bumped `package.json` to 0.3.2 but never tagged it. Highlights of upstr
 - MCP server instructions injected at startup so Claude builds complete itineraries automatically.
 - Startup auth probe — catches expired cookies immediately instead of failing mid-conversation.
 
-[Unreleased]: https://github.com/KinJih/wanderlog-mcp/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/KinJih/wanderlog-mcp/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/KinJih/wanderlog-mcp/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/KinJih/wanderlog-mcp/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/KinJih/wanderlog-mcp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/KinJih/wanderlog-mcp/releases/tag/v0.4.0
 [0.3.2]: https://github.com/shaikhspeare/wanderlog-mcp/releases

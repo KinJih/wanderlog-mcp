@@ -5,7 +5,7 @@ import { WanderlogError, WanderlogValidationError } from "../errors.js";
 import { isBookingPlaceBlock, resolveBookingRef } from "../resolvers/booking-ref.js";
 import {
   changedFields,
-  findBookingBlocksById,
+  findBlocksById,
   findBookingWriteTarget,
   patchObject,
   requireBookingBlockId,
@@ -116,7 +116,7 @@ export async function updateHotel(ctx: AppContext, args: Args): Promise<ToolResu
       if (ops.length === 0) return `${name} already has those details. No changes made.`;
 
       const snapshot = await submit(ops, { refreshOnVersionChange: true });
-      const [match, duplicate] = findBookingBlocksById(snapshot, blockId);
+      const [match, duplicate] = findBlocksById(snapshot, blockId);
       const current = duplicate ? undefined : match?.block;
       if (editsDates && current && isBookingPlaceBlock(current)) {
         const { checkIn, checkOut } = current.hotel ?? {};
