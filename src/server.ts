@@ -1,3 +1,8 @@
+import {
+  exportItinerary,
+  exportItineraryInputSchema,
+  exportItineraryDescription,
+} from "./tools/export-itinerary.js";
 // Adapted from ajivatthamaka/wanderlog-mcp commit ee69ae2 (MIT)
 // Adapted from lgf2111/wanderlog-mcp commit f8f23d3 (MIT).
 // Adapted from lgf2111/wanderlog-mcp commit 796ee53 (MIT).
@@ -449,6 +454,24 @@ export function buildServer(ctx: AppContext): McpServer {
   const server = new McpServer(
     { name: "wanderlog-mcp", version: VERSION },
     { instructions: SERVER_INSTRUCTIONS },
+  );
+
+  server.registerTool(
+    "wanderlog_export_itinerary",
+    {
+      title: "Export an itinerary",
+      description: exportItineraryDescription,
+      inputSchema: exportItineraryInputSchema,
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    requireAuth(ctx, async (args) =>
+      exportItinerary(ctx, args as Parameters<typeof exportItinerary>[1]),
+    ),
   );
 
   server.registerTool(

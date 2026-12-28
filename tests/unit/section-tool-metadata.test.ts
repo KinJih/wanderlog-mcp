@@ -240,3 +240,26 @@ it("publishes safe defaults and read-only metadata for history tools", async () 
     await server.close();
   }
 });
+
+it("publishes the export format and read-only metadata", async () => {
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const server = buildServer({} as AppContext);
+  const client = new Client({ name: "export-schema", version: "1" });
+  try {
+    await server.connect(a);
+    await client.connect(b);
+    const { tools } = await client.listTools();
+    const tool = tools.find((t) => t.name === "wanderlog_export_itinerary");
+    expect(tool).toMatchObject({
+      annotations: { readOnlyHint: true, destructiveHint: false },
+      inputSchema: {
+        additionalProperties: false,
+        required: ["trip_key", "format"],
+        properties: { format: { enum: ["markdown", "csv", "ics"] } },
+      },
+    });
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});

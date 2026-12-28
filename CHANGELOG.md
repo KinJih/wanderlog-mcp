@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Export full trips and date ranges to Markdown, CSV and iCalendar with bounded pages and optional calendar time-zone conversion.
+
 - Copy places, lists and days between trips with a preview and new IDs.
 - Compare local itinerary backups, list recent edits and undo a recorded operation with a safety backup.
 

@@ -63,6 +63,7 @@ and a ryokan in Shinjuku."
 
 | Tool                                  | What it does                                                                                                    |
 | ------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `wanderlog_export_itinerary`          | Export a trip or date range as Markdown, CSV, or iCalendar                                                      |
 | `wanderlog_list_trips`                | List trips in your account                                                                                      |
 | `wanderlog_copy_between_trips`        | Preview or copy places, custom lists and day contents to another trip                                           |
 | `wanderlog_diff_backup`               | Compare a saved itinerary with the current trip or a second backup                                              |
@@ -143,6 +144,12 @@ and a ryokan in Shinjuku."
 | `wanderlog_add_journal`               | Add a journal stop: a place + date/time + text entry                                                            |
 | `wanderlog_edit_journal`              | Edit a journal stop's title, text, or date/time (or the journal summary)                                        |
 | `wanderlog_remove_journal`            | Remove a journal stop by title (with an optional date filter)                                                   |
+
+### Export an itinerary
+
+Call `wanderlog_export_itinerary` with `trip_key` and `format` (`markdown`, `csv`, or `ics`). Optional `start_date` and `end_date` use inclusive `YYYY-MM-DD` boundaries. A range includes overlapping entries in full and omits undated items. Each result has `text` and `next_cursor`. Use the same options with `cursor` for subsequent pages. Save each calendar page as its own .ics file. When joining CSV pages, retain one header.
+
+Calendar exports keep local floating times by default. Supply `timezone`, such as `Asia/Taipei`, to convert every timed entry with one IANA zone. For trips spanning zones, use floating times and verify reservation times separately. The export includes supported booking schedules and locations. It omits booking codes, traveler names, attachment files, and private links. CSV neutralizes cells that spreadsheet apps may interpret as formulas.
 
 ### Check a schedule and preview edits
 
