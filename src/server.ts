@@ -408,6 +408,11 @@ JOURNALING (a trip's travelogue of places the user actually visited):
     wanderlog_edit_journal can also set the trip-level journal summary via new_summary.
 `.trim();
 
+import {
+  optimizeItinerary,
+  optimizeItineraryDescription,
+  optimizeItineraryInputSchema,
+} from "./tools/optimize-itinerary.js";
 import { z } from "zod";
 import { runWithPreview } from "./tools/preview.js";
 
@@ -455,6 +460,21 @@ export function buildServer(ctx: AppContext): McpServer {
     { name: "wanderlog-mcp", version: VERSION },
     { instructions: SERVER_INSTRUCTIONS },
   );
+
+  if (ctx.config?.enableOptimization) {
+    server.registerTool(
+      "wanderlog_optimize_itinerary",
+      {
+        title: "Propose an optimized itinerary",
+        description: optimizeItineraryDescription,
+        inputSchema: optimizeItineraryInputSchema,
+        annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+      },
+      requireAuth(ctx, async (args) =>
+        optimizeItinerary(ctx, args as Parameters<typeof optimizeItinerary>[1]),
+      ),
+    );
+  }
 
   server.registerTool(
     "wanderlog_export_itinerary",

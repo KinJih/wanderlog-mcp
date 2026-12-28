@@ -441,6 +441,14 @@ It should call `wanderlog_list_trips` and return your account's trips. If it fai
 
 For the stdio server, bind an HTTP Secret to `WANDERLOG_COOKIE` and allow `wanderlog.com`. Store only the browser's **connect.sid value** in the vault, without the `connect.sid=` prefix. The server adds the prefix and passes the Cloud marker unchanged to the proxy for REST and WebSocket requests. Use Node.js 24.14+ with the Cloud HTTPS proxy enabled. In this mode the server enables Node's process-wide environment proxy support. Keep the marker out of MCP client authorization headers and local files.
 
+### Itinerary optimization
+
+Set `WANDERLOG_ENABLE_OPTIMIZATION=1` in the server environment to expose `wanderlog_optimize_itinerary`. It proposes a read-only schedule for one to seven selected days with up to sixteen existing places. It uses Wanderlog directions and weekly opening hours when available. It requires the usual Wanderlog session only.
+
+Name the first and last places to pin a day's endpoints. Timed places keep their date and start time unless you explicitly set `fixed: false` for a place. Supply a duration when the stored times are incomplete or when an untimed visit needs more or less than the default 60 minutes. Use daily limits for the number of stops, active minutes, or walking distance. Set meal breaks within allowed windows and include any unrecorded reservations as fixed intervals. Moving flexible places between selected days requires `allow_day_changes: true`.
+
+The proposal reports the existing order and a feasible schedule if found. Times are local minutes after midnight; 1500 means 01:00 the next day. Route lookups are capped at 15. Straight-line estimates can inform a proposal, while a hard walking limit requires a route distance. Check missing opening hours, holiday exceptions, time zones, and estimates before using the proposal.
+
 ### WebSocket timeout
 
 Set `WANDERLOG_WS_TIMEOUT_MS` in the server environment to change the timeout for each WebSocket handshake, subscription, and submit acknowledgement. The default is 30,000 ms. For a large trip that takes several minutes to subscribe, try `300000`. Values must be decimal integers from 1 through 600000 ms (10 minutes). An invalid value stops startup with a configuration error.
