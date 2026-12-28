@@ -83,7 +83,7 @@
 
 - [x] [上游 #106](https://github.com/shaikhspeare/wanderlog-mcp/pull/106) 已於 v0.4.0 納入。resolveListRef 支援大小寫、標點、& 與 and、英文單複數及唯一的部分詞組比對。move_place 可用 place_refs 一次移動多個景點，任一景點找不到或有歧義就整批不寫入。回歸測試見 tests/unit/lists-and-moves.test.ts。
 
-## 🚧 v0.8.0 MCP 進階操作
+## ✅ v0.8.0 MCP 進階操作（完成發布準備，尚未發布）
 
 ### 第一批（日程排序）
 
@@ -126,6 +126,12 @@
 
 - [x] 匯出 Markdown、CSV、iCalendar
   - 固定私人行程唯讀驗證三種格式、REST 與重新訂閱 WebSocket，依日期及分頁匯出。
+
+### 第七批（整合與發布準備）
+
+- [x] 第四至六批已合併，PR 與 main 的 Node.js 22、24、26 CI 均通過。見 #38、#39、#40。
+- [x] 更新版本、鎖檔、README、CHANGELOG 與 [Release Notes](release-notes-v0.8.0.md)。
+- [x] 重跑 MCP schema、跨工具回歸與 HTTP Secrets 相容性驗證。固定私人行程僅唯讀，所有暫存寫入行程於測後確認清理。
 
 ## ⏸️ v0.9.0 選配行程最佳化外掛
 

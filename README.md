@@ -17,6 +17,8 @@ The agent calls the tools, interleaves places and notes for each day, adds hotel
 
 ## Changelog
 
+See the [v0.8.0 release notes](https://github.com/KinJih/wanderlog-mcp/blob/main/docs/release-notes-v0.8.0.md) for features and compatibility limits.
+
 See [CHANGELOG.md](CHANGELOG.md) for version history and [GitHub Releases](https://github.com/KinJih/wanderlog-mcp/releases) for published releases.
 
 ## Example Prompts
