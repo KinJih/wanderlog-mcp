@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { AppContext } from "../context.js";
-import { WanderlogValidationError } from "../errors.js";
+import { WanderlogAuthError, WanderlogError, WanderlogValidationError } from "../errors.js";
 import { resolveListedDay } from "../resolvers/day.js";
 import { resolvePlaceRef } from "../resolvers/place-ref.js";
 import { isPlaceBlock, type PlaceBlock, type TripPlan } from "../types.js";
@@ -14,6 +14,7 @@ import {
   optimizeSchedule,
   type OptimizationDay,
   type OptimizationStop,
+  type ScheduleIssue,
 } from "./optimization-solver.js";
 import { reserveBookedTimes } from "./optimization-reservations.js";
 import { isValidDate, localClockMinutes } from "./shared.js";
@@ -64,8 +65,12 @@ export const optimizeItineraryDescription =
 type Input = z.input<typeof optimizeItineraryInputSchema>;
 const DAY = 1440;
 
-function label(block: PlaceBlock) {
-  return (block.place.name || "Unnamed place").replace(/\s+/g, " ").trim().slice(0, 120);
+function publicLabel(value: string, trip: TripPlan) {
+  let clean = value.replace(/(?:https?:\/\/|(?:www\.)?wanderlog\.com\/)\S+/gi, "[link]");
+  for (const key of [trip.key, trip.editKey, trip.viewKey, trip.suggestKey]) {
+    if (key) clean = clean.replaceAll(key, "[private reference]");
+  }
+  return clean.replace(/\s+/g, " ").trim().slice(0, 120);
 }
 
 function minutes(value: string) {
@@ -93,13 +98,38 @@ function openingWindows(block: PlaceBlock, dates: string[]) {
   );
 }
 
+const issueMessages: Record<ScheduleIssue["code"], string> = {
+  invalid_scope: "The day, break or stop constraints are invalid or exceed the planning limits.",
+  fixed_endpoint: "A fixed first or last stop conflicts with the order or another constraint.",
+  fixed_time: "A stop cannot be reached before its fixed time.",
+  opening_hours: "The visit cannot fit in an available opening-hours interval.",
+  missing_travel: "A leg has neither a usable route nor coordinates for an estimate.",
+  walk_limit: "The walking route exceeds the day's distance limit.",
+  walking_distance_unknown: "A hard walking limit requires known route distances.",
+  daily_load: "The day would exceed its stop count or active time limit.",
+  day_window: "The visit would fall outside the available local hours.",
+  break_window: "A meal break or booking cannot fit in its requested interval.",
+  search_limit:
+    "The search budget was exhausted. A better or feasible route may remain unexplored.",
+  no_feasible_plan: "No schedule satisfies all of the selected constraints.",
+};
+
 function result(value: unknown) {
   return { content: [{ type: "text" as const, text: JSON.stringify(value) }] };
 }
 
 export async function planItineraryOptimization(ctx: AppContext, trip: TripPlan, raw: Input) {
   const input = optimizeItineraryInputSchema.parse(raw);
-  const selected = input.days.map((day) => ({ day, section: resolveListedDay(trip, day.day) }));
+  const selected = input.days.map((day) => {
+    try {
+      return { day, section: resolveListedDay(trip, day.day) };
+    } catch (error) {
+      if (!(error instanceof WanderlogValidationError)) throw error;
+      throw new WanderlogValidationError(
+        "Choose a unique day number or calendar date listed in the trip.",
+      );
+    }
+  });
   selected.sort((a, b) => (a.section.date ?? "").localeCompare(b.section.date ?? ""));
   const dates = selected.map(({ section }) => section.date!);
   if (dates.some((date) => !date || !isValidDate(date)) || new Set(dates).size !== dates.length)
@@ -144,6 +174,7 @@ export async function planItineraryOptimization(ctx: AppContext, trip: TripPlan,
   const display = new Map<string, string>();
   for (const [block, { id, date }] of places) {
     const override = overrides.get(block);
+    const name = publicLabel(block.place.name || "Unnamed place", trip);
     const start = localClockMinutes(block.startTime);
     const end = localClockMinutes(block.endTime);
     if (
@@ -153,7 +184,7 @@ export async function planItineraryOptimization(ctx: AppContext, trip: TripPlan,
       (start === undefined && end !== undefined)
     )
       throw new WanderlogValidationError(
-        `Correct the incomplete or invalid saved time for ${label(block)} before optimizing.`,
+        `Correct the incomplete or invalid saved time for ${name} before optimizing.`,
       );
     const savedDuration =
       start !== undefined && end !== undefined ? endMinute(start, end) - start : undefined;
@@ -165,16 +196,18 @@ export async function planItineraryOptimization(ctx: AppContext, trip: TripPlan,
       savedDuration !== override.duration_minutes
     )
       throw new WanderlogValidationError(
-        `The duration override conflicts with the fixed booking or saved time for ${label(block)}.`,
+        `The duration override conflicts with the fixed booking or saved time for ${name}.`,
       );
     const mode = modeSchema.safeParse(block.travelMode);
-    display.set(id, label(block));
+    display.set(id, name);
     const windows = openingWindows(block, dates);
     stops.push({
       id,
       date,
       fixed,
       startMinute: start,
+      savedEndMinute:
+        start !== undefined && savedDuration !== undefined ? start + savedDuration : undefined,
       openingWindows: windows,
       durationMinutes: override?.duration_minutes ?? savedDuration ?? 60,
     });
@@ -209,21 +242,34 @@ export async function planItineraryOptimization(ctx: AppContext, trip: TripPlan,
       maxWalkingMeters: day.max_walking_meters,
       breaks:
         day.breaks?.map((entry) => ({
-          name: entry.name,
+          name: publicLabel(entry.name, trip),
           startMinute: minutes(entry.start),
           endMinute: endMinute(minutes(entry.start), minutes(entry.end)),
           durationMinutes: entry.duration_minutes,
         })) ?? [],
     };
   });
-  const bookingWarnings = reserveBookedTimes(trip, days);
+  const bookingWarnings = reserveBookedTimes(
+    trip,
+    days,
+    new Set(selected.map(({ section }) => section)),
+  );
   const matrix = await buildOptimizationMatrix(ctx, input.trip_key, matrixStops, input.mode);
   const plan = optimizeSchedule({ days, stops, matrix, allowDayChanges: input.allow_day_changes });
   return { plan, places, display, bookingWarnings, lookupCount: matrix.lookupCount };
 }
 
 export async function optimizeItinerary(ctx: AppContext, input: Input) {
-  const trip = await ctx.tripCache.read(input.trip_key);
+  let trip: TripPlan;
+  try {
+    trip = await ctx.tripCache.read(input.trip_key);
+  } catch (error) {
+    if (error instanceof WanderlogAuthError) throw new WanderlogAuthError();
+    throw new WanderlogError(
+      "Could not read the selected Wanderlog trip. Check the trip selection and access.",
+      "optimization_trip_unavailable",
+    );
+  }
   const { plan, display, bookingWarnings, lookupCount } = await planItineraryOptimization(
     ctx,
     trip,
@@ -231,12 +277,15 @@ export async function optimizeItinerary(ctx: AppContext, input: Input) {
   );
   return result({
     ...plan,
+    issues: plan.issues.map((issue) => ({ ...issue, message: issueMessages[issue.code] })),
     stops: Object.fromEntries(display),
     directionsLookups: lookupCount,
     clock: "Minutes since local midnight. Values at or above 1440 are on the following day.",
     assumptions: [
       ...bookingWarnings,
       "Weekly opening hours can differ on holidays. Check missing hours and reservations.",
+      "The before schedule lists saved times only. Both orders use the selected routing mode policy.",
+      "Search favors shorter travel, fewer estimated legs, known opening hours, a more even daily workload, then fewer date changes.",
       "Stops with no saved duration or requested duration use 60 minutes.",
       "Wanderlog routes are estimates without live traffic. Estimated legs use straight-line assumptions.",
     ],

@@ -1,5 +1,12 @@
 import { WanderlogValidationError } from "../errors.js";
-import { isRentalCarBlock, isTransitBlock, type FlightBlock, type TripPlan } from "../types.js";
+import {
+  isPlaceBlock,
+  isRentalCarBlock,
+  isTransitBlock,
+  type FlightBlock,
+  type Section,
+  type TripPlan,
+} from "../types.js";
 import type { OptimizationDay } from "./optimization-solver.js";
 import { isValidDate, localClockMinutes } from "./shared.js";
 
@@ -14,14 +21,20 @@ function endpointMinute(endpoint: Endpoint | null | undefined, sectionDate: stri
   return dateStart(date) + time;
 }
 
-export function reserveBookedTimes(trip: TripPlan, days: OptimizationDay[]) {
+export function reserveBookedTimes(
+  trip: TripPlan,
+  days: OptimizationDay[],
+  selected: ReadonlySet<Section>,
+) {
   const warnings = new Set<string>();
   function reserve(name: string, from: number, to: number) {
+    let reservedUntil = from;
     for (const day of days) {
       const midnight = dateStart(day.date);
-      const startMinute = Math.max(day.startMinute, from - midnight);
+      const startMinute = Math.max(day.startMinute, reservedUntil - midnight);
       const endMinute = Math.min(day.endMinute, to - midnight);
       if (startMinute >= endMinute) continue;
+      reservedUntil = midnight + endMinute;
       const entry = { name, startMinute, endMinute, durationMinutes: endMinute - startMinute };
       day.breaks = [...(day.breaks ?? []), entry];
       if (day.breaks.length > 4)
@@ -33,7 +46,24 @@ export function reserveBookedTimes(trip: TripPlan, days: OptimizationDay[]) {
   for (const section of trip.itinerary.sections) {
     for (const block of section.blocks) {
       if (!block) continue;
-      if (block.type === "flight" || isTransitBlock(block)) {
+      if (!selected.has(section) && section.mode === "dayPlan" && isPlaceBlock(block)) {
+        const start = localClockMinutes(block.startTime);
+        const end = localClockMinutes(block.endTime);
+        if (
+          section.date &&
+          isValidDate(section.date) &&
+          start !== undefined &&
+          end !== undefined &&
+          end !== start
+        ) {
+          const midnight = dateStart(section.date);
+          reserve(
+            "Fixed visit on an unselected day",
+            midnight + start,
+            midnight + end + (end < start ? DAY : 0),
+          );
+        }
+      } else if (block.type === "flight" || isTransitBlock(block)) {
         const { depart, arrive } = block as FlightBlock;
         const from = endpointMinute(depart, section.date);
         const to = endpointMinute(arrive, section.date);

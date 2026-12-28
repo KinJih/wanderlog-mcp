@@ -53,6 +53,7 @@ beforeEach(() => {
 it("keeps a shared context through a long request and evicts it after an idle TTL", async () => {
   vi.useFakeTimers();
   vi.stubEnv("WANDERLOG_WS_TIMEOUT_MS", "600000");
+  vi.stubEnv("WANDERLOG_ENABLE_OPTIMIZATION", "1");
   const on = vi.spyOn(process, "on");
   try {
     await import("../../src/http.ts");
@@ -68,7 +69,9 @@ it("keeps a shared context through a long request and evicts it after an idle TT
     const short = handle(request, new EventEmitter());
     await short;
     expect(http.getUser).toHaveBeenCalledTimes(1);
-    expect(http.poolConfig).toHaveBeenCalledWith(expect.objectContaining({ wsTimeoutMs: 600_000 }));
+    expect(http.poolConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ wsTimeoutMs: 600_000, enableOptimization: true }),
+    );
     await vi.advanceTimersByTimeAsync(12 * minute);
     expect(http.closeAll).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(minute);

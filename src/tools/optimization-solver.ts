@@ -14,6 +14,7 @@ export type OptimizationStop = {
   date: string;
   durationMinutes: number;
   startMinute?: number;
+  savedEndMinute?: number;
   fixed?: boolean;
   openingWindows?: Readonly<Record<string, readonly TimeWindow[] | undefined>>;
 };
@@ -163,7 +164,10 @@ function originalPlan({ days, stops, matrix }: OptimizationScheduleInput): Sched
       });
       return {
         date,
-        stops: visits.map((stop) => describeStop(stop, date, stop.startMinute)),
+        stops: visits.map((stop) => ({
+          ...describeStop(stop, date, stop.startMinute),
+          endMinute: stop.savedEndMinute,
+        })),
         legs,
         breaks: [],
         travelMinutes: totalTravel(legs),
@@ -385,14 +389,19 @@ function improves(candidate: number[], existing: number[]) {
   return false;
 }
 
-function findSchedule(input: OptimizationScheduleInput, baseline: boolean, report: Reporter) {
+function findSchedule(
+  input: OptimizationScheduleInput,
+  baseline: boolean,
+  report: Reporter,
+  incumbent?: SchedulePlan,
+) {
   const { days, matrix, stops } = input;
   const originalDays = new Map(stops.map(({ id, date }) => [id, date]));
   const anchors = new Set(days.flatMap((day) => [day.startStopId, day.endStopId]));
   const mayMove = (stop: OptimizationStop) =>
     !baseline && input.allowDayChanges && !stop.fixed && !anchors.has(stop.id);
-  let best: SchedulePlan | undefined;
-  let bestRank: number[] | undefined;
+  let best = incumbent;
+  let bestRank = incumbent && ranking(incumbent, originalDays);
   let steps = baseline ? BASELINE_BUDGET : SEARCH_BUDGET;
   let limited = false;
 
@@ -557,15 +566,31 @@ export function optimizeSchedule(input: OptimizationScheduleInput): Optimization
   };
   const beforeReport = issueCollector("before");
   const afterReport = issueCollector("after");
-  const before = findSchedule(ordered, true, beforeReport.report);
-  const after = findSchedule(ordered, false, afterReport.report);
+  const baseline = {
+    ...ordered,
+    stops: ordered.stops.map((stop) => ({
+      ...stop,
+      durationMinutes:
+        stop.startMinute !== undefined && stop.savedEndMinute !== undefined
+          ? stop.savedEndMinute - stop.startMinute
+          : stop.durationMinutes,
+    })),
+  };
+  const before = findSchedule(baseline, true, beforeReport.report);
+  const sameDurations = baseline.stops.every(
+    (stop, index) => stop.durationMinutes === ordered.stops[index]?.durationMinutes,
+  );
+  const incumbent = sameDurations ? before.plan : findSchedule(ordered, true, () => {}).plan;
+  const after = findSchedule(ordered, false, afterReport.report, incumbent);
   return {
-    before: before.plan ?? originalPlan(ordered),
+    before: originalPlan(ordered),
     after: after.plan ?? null,
     issues: [
       ...(before.plan ? [] : beforeReport.issues()),
       ...(after.plan ? [] : afterReport.issues()),
-      ...(!after.plan ? [{ stage: "after", code: "no_feasible_plan" } as const] : []),
+      ...(!after.plan && !after.limited
+        ? [{ stage: "after", code: "no_feasible_plan" } as const]
+        : []),
       ...(before.limited ? [{ stage: "before", code: "search_limit" } as const] : []),
       ...(after.limited ? [{ stage: "after", code: "search_limit" } as const] : []),
     ],

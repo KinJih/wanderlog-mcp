@@ -41,3 +41,32 @@ it.each([undefined, "0", "1"])(
     }
   },
 );
+
+it("redacts a private trip reference from MCP read errors", async () => {
+  const tripKey = "private-test-key";
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const server = buildServer({
+    authenticated: true,
+    config: { enableOptimization: true },
+    tripCache: {
+      read: async () => {
+        throw new Error(`Request failed at https://wanderlog.com/plan/${tripKey}`);
+      },
+    },
+  } as unknown as AppContext);
+  const client = new Client({ name: "optimization-contract", version: "1" });
+  try {
+    await server.connect(a);
+    await client.connect(b);
+    const response = await client.callTool({
+      name: "wanderlog_optimize_itinerary",
+      arguments: { trip_key: tripKey, days: [{ day: "day 1" }] },
+    });
+    expect(response.isError).toBe(true);
+    expect(JSON.stringify(response.content)).toContain("Could not read");
+    expect(JSON.stringify(response.content)).not.toContain(tripKey);
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});

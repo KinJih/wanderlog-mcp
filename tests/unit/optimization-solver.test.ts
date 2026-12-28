@@ -217,3 +217,32 @@ describe("optimizeSchedule", () => {
     expect(result.issues).toContainEqual({ stage: "after", code: "search_limit" });
   });
 });
+
+it("preserves recorded times and retains a feasible original order at the search cap", () => {
+  const stops = Array.from({ length: 11 }, (_, index) =>
+    stop(String(index), {
+      durationMinutes: 20,
+      ...(index === 1 ? { startMinute: 560, savedEndMinute: 580, fixed: true } : {}),
+    }),
+  );
+  const result = optimizeSchedule({
+    days: [day(window(540, 760))],
+    stops,
+    matrix: { get: () => route(0) },
+  });
+  expect(result.searchLimited).toBe(true);
+  expect(result.after?.days[0]?.stops).toHaveLength(11);
+  expect(result.before.days[0]?.stops[0]?.startMinute).toBeUndefined();
+
+  const durationOverride = optimizeSchedule({
+    days: [day()],
+    stops: [stop("a", { startMinute: 600, savedEndMinute: 630, durationMinutes: 90 })],
+    matrix: matrix(),
+  });
+  expect(durationOverride.before.days[0]?.stops[0]).toMatchObject({
+    startMinute: 600,
+    endMinute: 630,
+  });
+  const revised = durationOverride.after?.days[0]?.stops[0];
+  expect(revised!.endMinute! - revised!.startMinute!).toBe(90);
+});
