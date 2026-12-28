@@ -9,6 +9,7 @@ All notable changes to this project are documented here. The format follows
 ### Added
 
 - Opt-in, read-only itinerary optimization with bounded route lookups, fixed stops, opening hours, breaks, walking limits and daily workload constraints.
+- Apply a reviewed optimization with a single-use approval tied to the snapshot and exact changes. Saves a local backup, rechecks the snapshot before sending, and verifies the result after one itinerary operation.
 
 ## [0.8.0]
 

@@ -6,7 +6,7 @@ import type { AppContext } from "../../src/context.ts";
 import { buildServer } from "../../src/server.ts";
 
 it.each([undefined, "0", "1"])(
-  "exposes the read-only optimization tool only on opt-in (%s)",
+  "exposes the itinerary optimization tools only on opt-in (%s)",
   async (flag) => {
     const config = loadConfig({
       WANDERLOG_COOKIE: "s%3Afake",
@@ -21,7 +21,20 @@ it.each([undefined, "0", "1"])(
       const tool = (await client.listTools()).tools.find(
         ({ name }) => name === "wanderlog_optimize_itinerary",
       );
+      const apply = (await client.listTools()).tools.find(
+        ({ name }) => name === "wanderlog_apply_itinerary_optimization",
+      );
       if (flag === "1") {
+        expect(apply?.annotations).toMatchObject({
+          readOnlyHint: false,
+          destructiveHint: true,
+          idempotentHint: false,
+        });
+        expect(apply?.inputSchema).toMatchObject({
+          additionalProperties: false,
+          required: ["trip_key", "days", "approval_token"],
+          properties: { approval_token: { pattern: "^[a-f0-9]{64}$" } },
+        });
         expect(tool?.annotations).toMatchObject({
           readOnlyHint: true,
           destructiveHint: false,
@@ -34,6 +47,7 @@ it.each([undefined, "0", "1"])(
         });
       } else {
         expect(tool).toBeUndefined();
+        expect(apply).toBeUndefined();
       }
     } finally {
       await client.close();
