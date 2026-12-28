@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0]
+
 ### Added
 
 - Export full trips and date ranges to Markdown, CSV and iCalendar with bounded pages and optional calendar time-zone conversion.
@@ -26,6 +28,10 @@ All notable changes to this project are documented here. The format follows
 - Month and day references such as `Jan 1` now match itinerary dates across calendar years. Ambiguous matches require a day number or a unique full date.
 - Place edits preserve image-only notes when appending, verify Markdown lists and final time ranges, and respect list boundaries even when section IDs repeat. Batch edits reject unknown preview flags.
 - `wanderlog_sort_day` checks the day’s section ID before writing and again when verifying the saved order.
+
+### Security
+
+- Update the transitive Hono dependency to resolve GHSA-fchq-xxfc-3c5m.
 
 ## [0.7.0] - 2026-12-19
 
