@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in, read-only itinerary optimization with bounded route lookups, fixed stops, opening hours, breaks, walking limits and daily workload constraints.
+
 ## [0.8.0]
 
 ### Added

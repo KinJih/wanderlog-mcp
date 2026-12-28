@@ -18,7 +18,7 @@ import { isValidDate } from "./shared.js";
 const MAX_SKIPPED = 10;
 const MAX_OUTPUT = 8000;
 const MAX_LEGS = 15;
-const LOOKUP_SPACING_MS = 400;
+export const LOOKUP_SPACING_MS = 400;
 export const modeSchema = z.enum(["driving", "walking", "transit"]);
 const savedMode = modeSchema.catch("driving");
 
@@ -89,6 +89,16 @@ function dayBlocks(trip: TripPlan, day: string, includeHotel: boolean) {
   return { title: `Travel times for ${inline(date)}`, blocks };
 }
 
+export function validTravelLocation(location: PlaceGeometry["location"] | undefined) {
+  return location &&
+    Number.isFinite(location.lat) &&
+    Math.abs(location.lat) <= 90 &&
+    Number.isFinite(location.lng) &&
+    Math.abs(location.lng) <= 180
+    ? location
+    : undefined;
+}
+
 function usableStops(blocks: Block[], lines: string[]) {
   const stops: Stop[] = [];
   let skipped = 0;
@@ -107,15 +117,7 @@ function usableStops(blocks: Block[], lines: string[]) {
     const { name, place_id, geometry } = block.place;
     const id = typeof place_id === "string" && place_id.trim() ? place_id : undefined;
     const label = inline(name || `Place #${block.id}`) + (block.hotel ? " (hotel)" : "");
-    const location = geometry?.location;
-    const validLocation =
-      location &&
-      Number.isFinite(location.lat) &&
-      Math.abs(location.lat) <= 90 &&
-      Number.isFinite(location.lng) &&
-      Math.abs(location.lng) <= 180
-        ? location
-        : undefined;
+    const validLocation = validTravelLocation(geometry?.location);
     if (!id && !validLocation) {
       skip(`Skipped ${label} (missing place_id and missing or invalid coordinates).`);
     } else if (!id || stops.at(-1)?.id !== id) {
@@ -126,19 +128,21 @@ function usableStops(blocks: Block[], lines: string[]) {
   return stops;
 }
 
-function estimate(from: Stop, to: Stop) {
-  const a = from.location,
-    b = to.location;
-  if (!a || !b) return "no coordinates for an estimate.";
+export function straightLineKilometers(a: PlaceGeometry["location"], b: PlaceGeometry["location"]) {
   const rad = Math.PI / 180;
   const hav =
     Math.sin(((b.lat - a.lat) * rad) / 2) ** 2 +
     Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lng - a.lng) * rad) / 2) ** 2;
-  const km = 2 * 6371 * Math.asin(Math.sqrt(Math.min(1, hav)));
+  return 2 * 6371 * Math.asin(Math.sqrt(Math.min(1, hav)));
+}
+
+function estimate(from: Stop, to: Stop) {
+  if (!from.location || !to.location) return "no coordinates for an estimate.";
+  const km = straightLineKilometers(from.location, to.location);
   return `ESTIMATE (straight-line, not a route): ${km.toFixed(2)} km, ~${Math.ceil((km / 4.8) * 60)} min walking at about 4.8 km/h. Actual routes are longer.`;
 }
 
-function usableRoute(info: DistanceRoute | null | undefined) {
+export function usableRoute(info: DistanceRoute | null | undefined) {
   const route = info?.route;
   const duration = route?.duration;
   if (!duration || !Number.isFinite(duration.value) || duration.value < 0) return;

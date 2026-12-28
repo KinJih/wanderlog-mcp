@@ -40,7 +40,7 @@ function format(value: number) {
 
 // Weekly hours are advisory. Parse only explicitly labelled weekdays; a
 // localized or incomplete text must never imply a day is closed.
-export function hoursConflict(lines: unknown, date: string, start: number, end: number) {
+export function weeklyOpeningWindows(lines: unknown, date: string) {
   if (!Array.isArray(lines) || lines.length > 7) return;
   const schedule = new Map<number, Range[] | undefined>();
   for (const line of lines) {
@@ -61,13 +61,20 @@ export function hoursConflict(lines: unknown, date: string, start: number, end: 
     for (const [a, b] of schedule.get((today + offset + 7) % 7) ?? [])
       windows.push([a + offset * DAY, b + offset * DAY]);
   }
+  return { current, windows, nextDayKnown: schedule.get((today + 1) % 7) !== undefined };
+}
+
+export function hoursConflict(lines: unknown, date: string, start: number, end: number) {
+  const hours = weeklyOpeningWindows(lines, date);
+  if (!hours) return;
+  const { current, windows, nextDayKnown } = hours;
   let until = start;
   for (const [a, b] of windows.sort(([a], [b]) => a - b)) {
     if (a > until) break;
     until = Math.max(until, b);
   }
   if (until > start) {
-    if (end <= until || (until === DAY && !schedule.get((today + 1) % 7))) return;
+    if (end <= until || (until === DAY && !nextDayKnown)) return;
     return {
       kind: "visit_overrun",
       suggestion:
