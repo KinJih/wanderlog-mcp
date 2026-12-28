@@ -16,6 +16,12 @@ import {
   type OptimizationStop,
   type ScheduleIssue,
 } from "./optimization-solver.js";
+import {
+  approvalSnapshot,
+  createOptimizationApproval,
+  optimizationDigest,
+} from "./optimization-approval.js";
+import { planOptimizationOps } from "./optimization-ops.js";
 import { reserveBookedTimes } from "./optimization-reservations.js";
 import { isValidDate, localClockMinutes } from "./shared.js";
 
@@ -60,9 +66,9 @@ export const optimizeItineraryInputSchema = z.strictObject({
 });
 
 export const optimizeItineraryDescription =
-  "Propose a read-only schedule for up to seven selected days and sixteen existing stops. Compare saved and proposed order, local times and travel data. Supply fixed reservation windows and time constraints; timed stops stay fixed unless explicitly made flexible. Weekly hours and available travel data guide a bounded deterministic search.";
+  "Propose a read-only schedule for up to seven selected days and sixteen existing stops. Compare saved and proposed order, local times and travel data. Supply fixed reservation windows and time constraints; timed stops stay fixed unless explicitly made flexible. Weekly hours and available travel data guide a bounded deterministic search. When a current live proposal can be applied, returns a single-use approval token. Show the proposal and obtain explicit approval before applying.";
 
-type Input = z.input<typeof optimizeItineraryInputSchema>;
+export type OptimizationInput = z.input<typeof optimizeItineraryInputSchema>;
 const DAY = 1440;
 
 function publicLabel(value: string, trip: TripPlan) {
@@ -118,7 +124,11 @@ function result(value: unknown) {
   return { content: [{ type: "text" as const, text: JSON.stringify(value) }] };
 }
 
-export async function planItineraryOptimization(ctx: AppContext, trip: TripPlan, raw: Input) {
+export async function planItineraryOptimization(
+  ctx: AppContext,
+  trip: TripPlan,
+  raw: OptimizationInput,
+) {
   const input = optimizeItineraryInputSchema.parse(raw);
   const selected = input.days.map((day) => {
     try {
@@ -159,7 +169,7 @@ export async function planItineraryOptimization(ctx: AppContext, trip: TripPlan,
     return found.match.block;
   }
 
-  const overrides = new Map<PlaceBlock, NonNullable<Input["stops"]>[number]>();
+  const overrides = new Map<PlaceBlock, NonNullable<OptimizationInput["stops"]>[number]>();
   for (const override of input.stops ?? []) {
     const block = resolvePlace(override.place);
     if (overrides.has(block))
@@ -256,10 +266,18 @@ export async function planItineraryOptimization(ctx: AppContext, trip: TripPlan,
   );
   const matrix = await buildOptimizationMatrix(ctx, input.trip_key, matrixStops, input.mode);
   const plan = optimizeSchedule({ days, stops, matrix, allowDayChanges: input.allow_day_changes });
-  return { plan, places, display, bookingWarnings, lookupCount: matrix.lookupCount };
+  return {
+    plan,
+    places,
+    display,
+    selected,
+    fixedIds: new Set(stops.filter((stop) => stop.fixed).map(({ id }) => id)),
+    bookingWarnings,
+    lookupCount: matrix.lookupCount,
+  };
 }
 
-export async function optimizeItinerary(ctx: AppContext, input: Input) {
+export async function optimizeItinerary(ctx: AppContext, input: OptimizationInput) {
   let trip: TripPlan;
   try {
     trip = await ctx.tripCache.read(input.trip_key);
@@ -270,13 +288,37 @@ export async function optimizeItinerary(ctx: AppContext, input: Input) {
       "optimization_trip_unavailable",
     );
   }
-  const { plan, display, bookingWarnings, lookupCount } = await planItineraryOptimization(
-    ctx,
-    trip,
-    input,
-  );
+  const live = ctx.tripCache.peekSubscribed(input.trip_key);
+  const snapshot = live?.snapshot === trip ? approvalSnapshot(live) : undefined;
+  const resolved = await planItineraryOptimization(ctx, trip, input);
+  const { plan, display, bookingWarnings, lookupCount } = resolved;
+  let approvalToken: string | undefined;
+  let approvalStatus =
+    "A feasible change and a current live snapshot are required to issue an approval.";
+  const current = ctx.tripCache.peekSubscribed(input.trip_key);
+  if (
+    plan.after &&
+    typeof ctx.userId === "number" &&
+    current &&
+    snapshot === approvalSnapshot(current)
+  ) {
+    try {
+      const { ops } = planOptimizationOps(trip, resolved);
+      if (ops.length) {
+        const intent = optimizationDigest([ctx.userId, optimizeItineraryInputSchema.parse(input)]);
+        approvalToken = createOptimizationApproval(intent, snapshot, ops);
+        approvalStatus =
+          "Ask the user to approve the exact proposal. Within 10 minutes call wanderlog_apply_itinerary_optimization with the same inputs and approval_token.";
+      } else approvalStatus = "The proposal requires no itinerary changes.";
+    } catch (error) {
+      if (!(error instanceof WanderlogValidationError)) throw error;
+      approvalStatus = error.message;
+    }
+  }
   return result({
     ...plan,
+    approval_status: approvalStatus,
+    ...(approvalToken ? { approval_token: approvalToken } : {}),
     issues: plan.issues.map((issue) => ({ ...issue, message: issueMessages[issue.code] })),
     stops: Object.fromEntries(display),
     directionsLookups: lookupCount,
@@ -286,6 +328,7 @@ export async function optimizeItinerary(ctx: AppContext, input: Input) {
       "Weekly opening hours can differ on holidays. Check missing hours and reservations.",
       "The before schedule lists saved times only. Both orders use the selected routing mode policy.",
       "Search favors shorter travel, fewer estimated legs, known opening hours, a more even daily workload, then fewer date changes.",
+      "Apply changes flexible place order and times. Route mode overrides and meal breaks are planning constraints. Fixed places retain their saved fields.",
       "Stops with no saved duration or requested duration use 60 minutes.",
       "Wanderlog routes are estimates without live traffic. Estimated legs use straight-line assumptions.",
     ],

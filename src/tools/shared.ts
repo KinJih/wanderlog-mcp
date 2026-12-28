@@ -61,6 +61,7 @@ type RefreshSubmitOptions = {
   onConfirmedRejection?: () => void;
   /** Revalidate external dependencies after each rate-limit delay. */
   beforeAttempt?: () => void;
+  retryOnRateLimit?: false;
   onVersionChange?: (snapshot: TripPlan) => Promise<void>;
 };
 type Submit = {
@@ -111,7 +112,12 @@ export async function submitOp<T>(
         if (!client.isSubscribed) {
           throw new WanderlogError(`Trip ${tripKey} is not subscribed`, "not_subscribed");
         }
-        await submitWithRateLimitRetry(client, ops, _options?.beforeAttempt);
+        await submitWithRateLimitRetry(
+          client,
+          ops,
+          _options?.beforeAttempt,
+          _options?.retryOnRateLimit,
+        );
       } catch (err) {
         if (isConfirmedNonApplication(err)) {
           _options?.onConfirmedRejection?.();
@@ -185,6 +191,7 @@ async function submitWithRateLimitRetry(
   client: { readonly version: number; submit(ops: Json0Op[]): Promise<void> },
   ops: Json0Op[],
   beforeAttempt?: () => void,
+  retryOnRateLimit = true,
 ): Promise<void> {
   const version = client.version;
   let attempt = 0;
@@ -195,7 +202,7 @@ async function submitWithRateLimitRetry(
       return;
     } catch (err) {
       const isRateLimit = err instanceof WanderlogError && err.code === "rate_limited";
-      if (!isRateLimit || attempt >= RATE_LIMIT_RETRY_DELAYS_MS.length) {
+      if (!retryOnRateLimit || !isRateLimit || attempt >= RATE_LIMIT_RETRY_DELAYS_MS.length) {
         throw err;
       }
       await new Promise((r) => setTimeout(r, RATE_LIMIT_RETRY_DELAYS_MS[attempt]));

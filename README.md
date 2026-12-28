@@ -449,6 +449,8 @@ Name the first and last places to pin a day's endpoints. Timed places keep their
 
 The proposal reports the existing order and a feasible schedule if found. Times are local minutes after midnight; 1500 means 01:00 the next day. Route lookups are capped at 15. Straight-line estimates can inform a proposal, while a hard walking limit requires a route distance. Check missing opening hours, holiday exceptions, time zones, and estimates before using the proposal.
 
+A live proposal with pending edits can return an `approval_token`. After the user approves the displayed schedule, pass the same inputs and the token to `wanderlog_apply_itinerary_optimization` within ten minutes. The token is single-use and tied to the account, trip, snapshot, and exact planned edits. The tool saves a local backup, reads the trip again, and submits the approved changes in one operation. Apply writes only flexible place order and times. Travel mode overrides and meal breaks guide the proposal, and fixed places retain their saved fields. Other editors can still make changes during the final request. If the tool reports an unverified result, read the trip before retrying. Verified edits can be reviewed under recent operations and undone when the current itinerary permits it.
+
 ### WebSocket timeout
 
 Set `WANDERLOG_WS_TIMEOUT_MS` in the server environment to change the timeout for each WebSocket handshake, subscription, and submit acknowledgement. The default is 30,000 ms. For a large trip that takes several minutes to subscribe, try `300000`. Values must be decimal integers from 1 through 600000 ms (10 minutes). An invalid value stops startup with a configuration error.

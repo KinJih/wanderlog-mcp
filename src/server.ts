@@ -409,6 +409,11 @@ JOURNALING (a trip's travelogue of places the user actually visited):
 `.trim();
 
 import {
+  applyItineraryOptimization,
+  applyOptimizationDescription,
+  applyOptimizationInputSchema,
+} from "./tools/optimization-apply.js";
+import {
   optimizeItinerary,
   optimizeItineraryDescription,
   optimizeItineraryInputSchema,
@@ -472,6 +477,23 @@ export function buildServer(ctx: AppContext): McpServer {
       },
       requireAuth(ctx, async (args) =>
         optimizeItinerary(ctx, args as Parameters<typeof optimizeItinerary>[1]),
+      ),
+    );
+    server.registerTool(
+      "wanderlog_apply_itinerary_optimization",
+      {
+        title: "Apply an approved itinerary proposal",
+        description: applyOptimizationDescription,
+        inputSchema: applyOptimizationInputSchema,
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: true,
+          idempotentHint: false,
+          openWorldHint: true,
+        },
+      },
+      requireAuth(ctx, async (args) =>
+        applyItineraryOptimization(ctx, args as Parameters<typeof applyItineraryOptimization>[1]),
       ),
     );
   }

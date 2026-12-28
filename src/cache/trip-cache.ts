@@ -75,6 +75,11 @@ export class TripCache {
     return entry?.client.isSubscribed ? entry.snapshot : fallback;
   }
 
+  peekSubscribed(tripKey: string): CacheEntry | undefined {
+    const entry = this.entries.get(tripKey);
+    return entry?.client.isSubscribed && entry.client.version === entry.version ? entry : undefined;
+  }
+
   async getEntry(tripKey: string): Promise<CacheEntry> {
     return this.ensureEntry(tripKey);
   }
