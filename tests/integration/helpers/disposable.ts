@@ -9,6 +9,7 @@ export async function withPrivateTrip(
     key: string,
     read: () => Promise<import("../../../src/types.ts").TripPlan>,
   ) => Promise<void>,
+  endDate = "2095-12-02",
 ) {
   const title = "WANDERDOG_TEST_" + feature + "_" + crypto.randomUUID();
   const [geo] = await ctx.rest.geoAutocomplete("Taipei");
@@ -19,7 +20,7 @@ export async function withPrivateTrip(
     privacy: "private",
     geoIds: [geo!.id],
     startDate: "2095-12-01",
-    endDate: "2095-12-02",
+    endDate,
   });
   const { key, id } = trip;
   async function verified() {
