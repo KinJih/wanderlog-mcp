@@ -106,7 +106,11 @@ it("applies, verifies, and undoes a private disposable trip optimization", async
       const approved = { ...args, approval_token: approvalToken };
       const applyText = await call(applyTool, approved);
       expect(applyText.includes(tripKey) || applyText.includes(approvalToken)).toBe(false);
-      const { backup_id: backupId } = JSON.parse(applyText) as { backup_id?: string };
+      const { status, backup_id: backupId } = JSON.parse(applyText) as {
+        status?: string;
+        backup_id?: string;
+      };
+      expect(status).toBe("applied");
       if (!backupId) throw new Error("Missing safety backup.");
 
       stage = "persisted optimization and untargeted blocks";
@@ -133,7 +137,8 @@ it("applies, verifies, and undoes a private disposable trip optimization", async
       expect(isDeepStrictEqual(saved.itinerary, expected)).toBe(true);
 
       stage = "single-use approval";
-      await call(applyTool, approved, true);
+      const replay = JSON.parse(await call(applyTool, approved, true)) as { status?: string };
+      expect(replay.status).toBe("stale");
       expect(isDeepStrictEqual((await read()).itinerary, saved.itinerary)).toBe(true);
 
       stage = "safety backup and operation history";

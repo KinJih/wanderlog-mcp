@@ -4,22 +4,81 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../../src/config.ts";
 import type { AppContext } from "../../src/context.ts";
+import { WanderlogNotFoundError } from "../../src/errors.ts";
 import { buildServer } from "../../src/server.ts";
+import { buildLargeTrip } from "../fixtures/large-trip.ts";
 
 const optimizationPreview = "wanderlog_optimize_itinerary";
 const optimizationApply = "wanderlog_apply_itinerary_optimization";
+
+type Tool = Awaited<ReturnType<Client["listTools"]>>["tools"][number];
+
+// Captured by paginating tools/list on v0.9.0 (471cb89) with optimization off and on.
+const releasedTools = readFileSync(
+  new URL("../fixtures/mcp-tools-v0.9.0.jsonl", import.meta.url),
+  "utf8",
+)
+  .trimEnd()
+  .split("\n")
+  .map(
+    (line) =>
+      JSON.parse(line) as Pick<Tool, "name" | "inputSchema"> & {
+        enabledByDefault: boolean;
+      },
+  );
+
+async function listTools(client: Client) {
+  const tools: Tool[] = [];
+  let cursor: string | undefined;
+  const visited = new Set<string>();
+  do {
+    const page = await client.listTools(cursor ? { cursor } : undefined);
+    tools.push(...page.tools);
+    cursor = page.nextCursor;
+    if (cursor) {
+      expect(visited.has(cursor)).toBe(false);
+      visited.add(cursor);
+    }
+  } while (cursor);
+  expect(new Set(tools.map(({ name }) => name)).size).toBe(tools.length);
+  return new Map(tools.map((tool) => [tool.name, tool]));
+}
+
+function expectReleasedInputs(tools: Map<string, Tool>, enabled: boolean) {
+  for (const { name, inputSchema, enabledByDefault } of releasedTools) {
+    if (!enabled && !enabledByDefault) {
+      expect(tools.has(name), name).toBe(false);
+      continue;
+    }
+    const schema = tools.get(name)?.inputSchema;
+    expect(schema, name).toBeDefined();
+    const validationSchema = JSON.parse(
+      JSON.stringify(schema, (key, value: unknown) =>
+        key === "description" && typeof value === "string" ? undefined : value,
+      ),
+    ) as unknown;
+    expect(validationSchema, name).toEqual(inputSchema);
+  }
+}
 
 describe("MCP release contract", () => {
   const getUser = vi.fn(async () => {
     throw new Error("Tests do not authenticate");
   });
+  const trip = buildLargeTrip(4, 2);
+  const read = vi.fn<AppContext["tripCache"]["read"]>();
+  const invalidate = vi.fn();
+  let context: AppContext;
   let client: Client;
   let server: ReturnType<typeof buildServer>;
 
   beforeEach(async () => {
     getUser.mockClear();
+    read.mockReset().mockResolvedValue(trip);
+    invalidate.mockClear();
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    server = buildServer({ rest: { getUser } } as unknown as AppContext);
+    context = { rest: { getUser }, tripCache: { read, invalidate } } as unknown as AppContext;
+    server = buildServer(context);
     client = new Client({ name: "mcp-contract-test", version: "1.0.0" });
     await server.connect(serverTransport);
     await client.connect(clientTransport);
@@ -30,7 +89,7 @@ describe("MCP release contract", () => {
     await server.close();
   });
 
-  it("negotiates the packaged version and exposes distinct tool names", async () => {
+  it("negotiates the packaged version and preserves the released default inputs", async () => {
     const manifest = JSON.parse(
       readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
     );
@@ -48,22 +107,7 @@ describe("MCP release contract", () => {
     });
     expect(client.getServerCapabilities()?.tools).toBeDefined();
 
-    const names: string[] = [];
-    let cursor: string | undefined;
-    const visited = new Set<string>();
-    do {
-      const result = await client.listTools(cursor ? { cursor } : undefined);
-      names.push(...result.tools.map(({ name }) => name));
-      cursor = result.nextCursor;
-      if (cursor) {
-        expect(visited.has(cursor)).toBe(false);
-        visited.add(cursor);
-      }
-    } while (cursor);
-    expect(names).not.toHaveLength(0);
-    expect(new Set(names).size).toBe(names.length);
-    expect(names).not.toContain(optimizationPreview);
-    expect(names).not.toContain(optimizationApply);
+    expectReleasedInputs(await listTools(client), false);
   });
 
   it("advertises matching optimization inputs and validates approvals before authentication", async () => {
@@ -77,9 +121,8 @@ describe("MCP release contract", () => {
     try {
       await optedIn.connect(serverTransport);
       await optedInClient.connect(clientTransport);
-      const tools = new Map(
-        (await optedInClient.listTools()).tools.map((tool) => [tool.name, tool]),
-      );
+      const tools = await listTools(optedInClient);
+      expectReleasedInputs(tools, true);
       const preview = tools.get(optimizationPreview)!;
       const apply = tools.get(optimizationApply)!;
       expect(preview.title).toBeTruthy();
@@ -195,6 +238,57 @@ describe("MCP release contract", () => {
       end_date: { type: "string" },
       timezone: { type: "string" },
       cursor: { type: "string" },
+    });
+  });
+
+  it("preserves existing day selectors and refresh through callTool", async () => {
+    context.authenticated = true;
+    const getTrip = (day: string, refresh?: boolean) =>
+      client.callTool({
+        name: "wanderlog_get_trip",
+        arguments: { trip_key: trip.key, day, ...(refresh === undefined ? {} : { refresh }) },
+      });
+
+    const ordinal = await getTrip("day 2");
+    expect(ordinal).toMatchObject({
+      content: [{ type: "text", text: expect.stringContaining("District 2") }],
+    });
+    expect(ordinal.isError).toBeUndefined();
+    expect(await getTrip("Nov 2")).toEqual(ordinal);
+    expect(await getTrip("2025-11-02", true)).toEqual(ordinal);
+    expect(read.mock.calls).toEqual([[trip.key], [trip.key], [trip.key]]);
+    expect(invalidate.mock.calls).toEqual([[trip.key]]);
+    expect(getUser).not.toHaveBeenCalled();
+  });
+
+  it("preserves authentication, unresolved-trip and ambiguous-day errors", async () => {
+    const getTrip = (day?: string) =>
+      client.callTool({
+        name: "wanderlog_get_trip",
+        arguments: { trip_key: trip.key, ...(day ? { day } : {}) },
+      });
+
+    expect(await getTrip()).toMatchObject({
+      isError: true,
+      content: [{ type: "text", text: expect.stringMatching(/^Authentication required\./) }],
+    });
+    expect(getUser).toHaveBeenCalledOnce();
+    expect(read).not.toHaveBeenCalled();
+
+    context.authenticated = true;
+    read.mockRejectedValueOnce(new WanderlogNotFoundError("Trip"));
+    expect(await getTrip()).toMatchObject({
+      isError: true,
+      content: [{ type: "text", text: expect.stringContaining("Trip not found") }],
+    });
+
+    const repeatedDate = structuredClone(trip);
+    const secondDay = repeatedDate.itinerary.sections.find(({ date }) => date === "2025-11-02")!;
+    repeatedDate.itinerary.sections.push({ ...secondDay, id: 999, date: "2026-11-02" });
+    read.mockResolvedValueOnce(repeatedDate);
+    expect(await getTrip("Nov 2")).toMatchObject({
+      isError: true,
+      content: [{ type: "text", text: expect.stringContaining('Multiple days match "Nov 2"') }],
     });
   });
 
