@@ -417,14 +417,19 @@ describe("writes and remote ops through the live trip cache", () => {
 
     tripCache.invalidate(args.trip_key);
     const fallbackStart = Date.now();
-    const fallback = getTrip(ctx, args);
+    const fallback = getTrip(ctx, args).then((result) => ({
+      result,
+      elapsed: Date.now() - fallbackStart,
+    }));
     await vi.advanceTimersByTimeAsync(80);
     const slowSocket = await openSubscription();
-    await vi.advanceTimersByTimeAsync(4_920);
+    await vi.advanceTimersByTimeAsync(4_919);
+    expect(restRead).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1);
     expect(restRead).toHaveBeenCalledTimes(4);
     await vi.advanceTimersByTimeAsync(80);
-    expect(await fallback).toEqual(recovered);
-    const fallbackMs = Date.now() - fallbackStart;
+    const { result, elapsed: fallbackMs } = await fallback;
+    expect(result).toEqual(recovered);
     expect(fallbackMs).toBe(5_080);
 
     subscribed(slowSocket, { ...saved, title: "Live snapshot" }, 9);

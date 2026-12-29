@@ -145,6 +145,7 @@ describe("optimization approval and write safety", () => {
     const { apply, client, entry, getTrip, submit } = await propose();
     getTrip.mockImplementationOnce(async () => {
       const before = structuredClone(entry.snapshot);
+      entry.snapshot = structuredClone(before);
       entry.snapshot.itinerary.sections[0]!.heading = "Live edit during REST read";
       entry.version += 1;
       client.version += 1;
