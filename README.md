@@ -17,7 +17,7 @@ The agent calls the tools, interleaves places and notes for each day, adds hotel
 
 ## Changelog
 
-See the [v0.8.0 release notes](https://github.com/KinJih/wanderlog-mcp/blob/main/docs/release-notes-v0.8.0.md) for features and compatibility limits.
+For itinerary optimization and its compatibility limits, see the [v0.9.0 release notes](https://github.com/KinJih/wanderlog-mcp/blob/main/docs/release-notes-v0.9.0.md).
 
 See [CHANGELOG.md](CHANGELOG.md) for version history and [GitHub Releases](https://github.com/KinJih/wanderlog-mcp/releases) for published releases.
 
@@ -62,6 +62,8 @@ and a ryokan in Shinjuku."
 ```
 
 ## Tools
+
+The opt-in `wanderlog_optimize_itinerary` and `wanderlog_apply_itinerary_optimization` tools propose and apply a reviewed schedule. [Enable itinerary optimization](#itinerary-optimization)
 
 | Tool                                  | What it does                                                                                                    |
 | ------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
@@ -443,13 +445,19 @@ For the stdio server, bind an HTTP Secret to `WANDERLOG_COOKIE` and allow `wande
 
 ### Itinerary optimization
 
-Set `WANDERLOG_ENABLE_OPTIMIZATION=1` in the server environment to expose `wanderlog_optimize_itinerary`. It proposes a read-only schedule for one to seven selected days with up to sixteen existing places. It uses Wanderlog directions and weekly opening hours when available. It requires the usual Wanderlog session only.
+Set `WANDERLOG_ENABLE_OPTIMIZATION=1` in the MCP server environment to enable both optimization tools. They require only the usual Wanderlog session. The planner runs locally without Wanderlog Pro or an additional LLM API key.
 
-Name the first and last places to pin a day's endpoints. Timed places keep their date and start time unless you explicitly set `fixed: false` for a place. Supply a duration when the stored times are incomplete or when an untimed visit needs more or less than the default 60 minutes. Use daily limits for the number of stops, active minutes, or walking distance. Set meal breaks within allowed windows and include any unrecorded reservations as fixed intervals. Moving flexible places between selected days requires `allow_day_changes: true`.
+Call the read-only `wanderlog_optimize_itinerary` with `trip_key` and `days` to plan one to seven selected days with up to sixteen existing places. Use `first_place` and `last_place` to pin a day's endpoints. Timed places stay fixed by default. Set `fixed: false` on a flexible timed visit to let it move, and set `allow_day_changes: true` to permit moving flexible visits between selected days. Untimed visits default to 60 minutes unless you supply a duration. Correct invalid saved times before planning.
 
-The proposal reports the existing order and a feasible schedule if found. Times are local minutes after midnight; 1500 means 01:00 the next day. Route lookups are capped at 15. Straight-line estimates can inform a proposal, while a hard walking limit requires a route distance. Check missing opening hours, holiday exceptions, time zones, and estimates before using the proposal.
+Set daily limits for stop count, active minutes, and walking distance. Use up to four meal windows or fixed reservation intervals on each day, including intervals inferred from bookings. To mark a reservation, set the interval's duration to its full length. Opening hours can contain multiple intervals and continue past midnight. Check holiday hours, time zones, and any bookings with incomplete times before approving.
 
-A live proposal with pending edits can return an `approval_token`. After the user approves the displayed schedule, pass the same inputs and the token to `wanderlog_apply_itinerary_optimization` within ten minutes. The token is single-use and tied to the account, trip, snapshot, and exact planned edits. The tool saves a local backup, reads the trip again, and submits the approved changes in one operation. Apply writes only flexible place order and times. Travel mode overrides and meal breaks guide the proposal, and fixed places retain their saved fields. Other editors can still make changes during the final request. If the tool reports an unverified result, read the trip before retrying. Verified edits can be reviewed under recent operations and undone when the current itinerary permits it.
+The result compares before and after order, local times, travel time and trade-offs. Times are local minutes from midnight. For example, 1500 means 01:00 the next day. The planner looks up at most 15 directions pairs per plan and uses cached routes where available. It labels route data, straight-line estimates, and missing legs. A hard walking-distance cap requires a known distance for every walking leg. The search is deterministic for the supplied data and can report infeasibility, missing inputs, or a search limit.
+
+Review the exact proposal with the user. A current, feasible proposal with pending edits can return an `approval_token`. After explicit approval, pass the same inputs and the token to `wanderlog_apply_itinerary_optimization` within ten minutes in the same MCP server process. The single-use approval binds the account, trip, snapshot version and contents, and exact planned edits.
+
+Apply rechecks the live snapshot and compares it with REST immediately before submitting one ShareDB operation. The operation updates flexible place order and times, preserving fixed reservations and unselected blocks. Travel-mode overrides and meal breaks are planning inputs. The tool saves a local safety backup before sending and checks the outcome against REST and a fresh WebSocket subscription after sending.
+
+Pause collaborative editing while applying. A server-side edit that arrives between the final check and Wanderlog processing the request may still overlap with the write. ShareDB can accept an operation based on an older snapshot. On an `unverified` result, the write may have landed. Read the trip before a new preview, retry, or restore. The tool may also return a `concurrent_backup_id` for a separately saved concurrent snapshot. A verified apply can be reviewed with `wanderlog_list_operations` and undone with `wanderlog_undo_operation` when the itinerary permits it.
 
 ### WebSocket timeout
 

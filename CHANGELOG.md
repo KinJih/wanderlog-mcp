@@ -6,10 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0]
+
 ### Added
 
-- Opt-in, read-only itinerary optimization with bounded route lookups, fixed stops, opening hours, breaks, walking limits and daily workload constraints.
-- Apply a reviewed optimization with a single-use approval tied to the snapshot and exact changes. Saves a local backup, rechecks the snapshot before sending, and verifies the result after one itinerary operation.
+- Set `WANDERLOG_ENABLE_OPTIMIZATION=1` to enable read-only itinerary proposals and a separate approval tool. Plan up to seven days and sixteen existing places with fixed endpoints and reservations, overnight and split opening hours, flexible durations, meal breaks, walking limits, and daily workload constraints.
+- `wanderlog_optimize_itinerary` compares orders, local times, route data and trade-offs. It uses cached routes and up to 15 directions requests per plan, labels estimates and missing data, and explains infeasible constraints or a search limit.
+- `wanderlog_apply_itinerary_optimization` requires a single-use token tied to the account, trip, snapshot, inputs and exact changes. It saves a safety backup, compares the live snapshot with REST before submission, and verifies one ShareDB operation against REST and a fresh WebSocket subscription. Inspect the trip on an unverified result because an overlapping edit or lost acknowledgement can leave a write applied.
 
 ## [0.8.0]
 
@@ -211,7 +214,9 @@ Upstream bumped `package.json` to 0.3.2 but never tagged it. Highlights of upstr
 - MCP server instructions injected at startup so Claude builds complete itineraries automatically.
 - Startup auth probe — catches expired cookies immediately instead of failing mid-conversation.
 
-[Unreleased]: https://github.com/KinJih/wanderlog-mcp/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/KinJih/wanderlog-mcp/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/KinJih/wanderlog-mcp/compare/v0.8.0...v0.9.0
+[0.8.0]: https://github.com/KinJih/wanderlog-mcp/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/KinJih/wanderlog-mcp/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/KinJih/wanderlog-mcp/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/KinJih/wanderlog-mcp/compare/v0.4.0...v0.5.0
