@@ -7,9 +7,13 @@ import { createContext } from "../../src/context.ts";
 import type { Json0Op } from "../../src/ot/apply.ts";
 import { buildServer } from "../../src/server.ts";
 import { buildNoteBlock, buildPlaceBlock, submitOp } from "../../src/tools/shared.ts";
-import { ShareDBClient } from "../../src/transport/sharedb.ts";
+import { ShareDBClient, WS_TIMEOUT_MS } from "../../src/transport/sharedb.ts";
 import { isPlaceBlock } from "../../src/types.ts";
 import { withPrivateTrip } from "./helpers/disposable.ts";
+
+const SAMPLE_COUNT = 20;
+const SAMPLING_DEADLINE_MS = 140_000;
+const READ_TIMEOUT_MS = 15_000;
 
 type Sample = { milliseconds: number; restTripReads: number; subscriptions: number; bytes: number };
 
@@ -29,7 +33,9 @@ function summarize(samples: Sample[]) {
 it.runIf(process.env.WANDERLOG_RUN_LARGE_TRIP_BENCHMARK === "1")(
   "measures cold, warm and post-disconnect reads of a large private disposable trip",
   async () => {
+    const samplingDeadline = performance.now() + SAMPLING_DEADLINE_MS;
     const ctx = createContext();
+    ctx.config.wsTimeoutMs = Math.min(ctx.config.wsTimeoutMs ?? WS_TIMEOUT_MS, READ_TIMEOUT_MS);
     const server = buildServer(ctx);
     const mcp = new Client({ name: "large-trip-read-benchmark", version: "1" });
     let stage = "designated fixture identity";
@@ -133,8 +139,21 @@ it.runIf(process.env.WANDERLOG_RUN_LARGE_TRIP_BENCHMARK === "1")(
             };
           }
 
+          const originalFetch = globalThis.fetch;
+          vi.stubGlobal("fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+            const timeout = AbortSignal.timeout(READ_TIMEOUT_MS);
+            return originalFetch(input, {
+              ...init,
+              signal: init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
+            });
+          });
           try {
-            for (let iteration = 0; iteration < 20; iteration++) {
+            for (let iteration = 0; iteration < SAMPLE_COUNT; iteration++) {
+              // Stop collecting while the cleanup still has time to complete.
+              if (performance.now() >= samplingDeadline) {
+                stage = "private disposable trip cleanup after the sampling deadline";
+                return;
+              }
               stage = "cold read";
               ctx.tripCache.invalidate(key);
               cold.push(await measure());
@@ -172,6 +191,7 @@ it.runIf(process.env.WANDERLOG_RUN_LARGE_TRIP_BENCHMARK === "1")(
             }
             detailedBytes = Buffer.byteLength(content.text);
           } finally {
+            vi.unstubAllGlobals();
             subscribe.mockRestore();
             restRead.mockRestore();
           }
@@ -180,6 +200,10 @@ it.runIf(process.env.WANDERLOG_RUN_LARGE_TRIP_BENCHMARK === "1")(
         "2095-12-14",
       );
 
+      if ([cold, warm, reconnect].some((samples) => samples.length !== SAMPLE_COUNT)) {
+        stage = "sampling deadline with incomplete samples and verified cleanup";
+        throw new Error("Incomplete measurement.");
+      }
       console.info({
         cold: summarize(cold),
         warm: summarize(warm),
@@ -194,5 +218,5 @@ it.runIf(process.env.WANDERLOG_RUN_LARGE_TRIP_BENCHMARK === "1")(
       await server.close();
     }
   },
-  240_000,
+  360_000,
 );
