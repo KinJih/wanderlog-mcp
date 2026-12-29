@@ -144,6 +144,8 @@ describe("MCP release contract", () => {
   it("advertises selectors, approval controls and read-only hints for advanced tools", async () => {
     const tools = new Map((await client.listTools()).tools.map((tool) => [tool.name, tool]));
     for (const [suffix, readOnlyHint, destructiveHint, required] of [
+      ["list_trips", true, false, []],
+      ["get_trip", true, false, ["trip_key"]],
       ["check_conflicts", true, false, ["trip_key"]],
       ["copy_between_trips", false, false, ["trip_key", "source_trip_key", "items"]],
       ["diff_backup", true, false, ["trip_key", "backup_id"]],

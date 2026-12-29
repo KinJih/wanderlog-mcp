@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Mark trip listing and itinerary reads as read-only in MCP tool metadata.
+
 ## [0.9.0]
 
 ### Added

@@ -141,6 +141,26 @@ describe("optimization approval and write safety", () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
+  it("cancels before submission when the live snapshot advances during the final REST check", async () => {
+    const { apply, client, entry, getTrip, submit } = await propose();
+    getTrip.mockImplementationOnce(async () => {
+      const before = structuredClone(entry.snapshot);
+      entry.snapshot.itinerary.sections[0]!.heading = "Live edit during REST read";
+      entry.version += 1;
+      client.version += 1;
+      return before;
+    });
+
+    expect(await apply()).toMatchObject({
+      isError: true,
+      body: { status: "stale", backup_id: "test-backup" },
+    });
+    expect(saveBackup).toHaveBeenCalledOnce();
+    expect(submit).not.toHaveBeenCalled();
+    expect(await apply()).toMatchObject({ isError: true, body: { status: "stale" } });
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   it("detects when the server account changed before the send", async () => {
     const { apply, getUser, submit } = await propose();
     getUser.mockResolvedValueOnce({ id: 2 });
