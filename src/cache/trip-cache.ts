@@ -26,6 +26,7 @@ export type CacheEntry = {
 export class TripCache {
   private readonly entries = new Map<string, CacheEntry>();
   private readonly subscribing = new Map<string, Promise<CacheEntry>>();
+  private readonly restFallbacks = new Map<string, Promise<TripPlan>>();
 
   constructor(
     private readonly rest: RestClient,
@@ -70,9 +71,23 @@ export class TripCache {
 
     // REST may predate a subscription or an acknowledged write that completed
     // while the request was in flight. Prefer live data and never cache REST.
-    const fallback = await this.rest.getTrip(tripKey);
+    const fallback = await this.readRestFallback(tripKey);
     const entry = this.entries.get(tripKey);
     return entry?.client.isSubscribed ? entry.snapshot : fallback;
+  }
+
+  private async readRestFallback(tripKey: string): Promise<TripPlan> {
+    const pending = this.restFallbacks.get(tripKey);
+    if (pending) return pending;
+
+    const request = this.rest.getTrip(tripKey);
+    this.restFallbacks.set(tripKey, request);
+    try {
+      return await request;
+    } finally {
+      // A refresh may have replaced this request while it was in flight.
+      if (this.restFallbacks.get(tripKey) === request) this.restFallbacks.delete(tripKey);
+    }
   }
 
   peekSubscribed(tripKey: string): CacheEntry | undefined {
@@ -94,6 +109,8 @@ export class TripCache {
     const pending = this.subscribing.get(tripKey);
     if (pending) return pending;
 
+    // A failed subscription may have left a fallback for its existing readers.
+    this.restFallbacks.delete(tripKey);
     const promise = this.subscribeAndCache(tripKey);
     this.subscribing.set(tripKey, promise);
     try {
@@ -196,6 +213,7 @@ export class TripCache {
   }
 
   private deleteEntry(tripKey: string, options?: { waitForPendingSubmits?: boolean }): void {
+    this.restFallbacks.delete(tripKey);
     const entry = this.entries.get(tripKey);
     if (!entry) return;
     entry.client.off("remoteOp", entry.remoteOpListener);
@@ -210,6 +228,7 @@ export class TripCache {
   }
 
   clear(): void {
+    this.restFallbacks.clear();
     for (const tripKey of this.entries.keys()) {
       this.deleteEntry(tripKey);
     }

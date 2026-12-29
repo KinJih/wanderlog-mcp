@@ -417,20 +417,25 @@ describe("writes and remote ops through the live trip cache", () => {
 
     tripCache.invalidate(args.trip_key);
     const fallbackStart = Date.now();
-    const fallback = getTrip(ctx, args).then((result) => ({
-      result,
-      elapsed: Date.now() - fallbackStart,
-    }));
+    const fallback = Promise.all(
+      Array.from({ length: 5 }, async () => ({
+        result: await getTrip(ctx, args),
+        elapsed: Date.now() - fallbackStart,
+      })),
+    );
     await vi.advanceTimersByTimeAsync(80);
     const slowSocket = await openSubscription();
+    expect(FakeWebSocket.instances).toHaveLength(3);
     await vi.advanceTimersByTimeAsync(4_919);
     expect(restRead).toHaveBeenCalledTimes(3);
     await vi.advanceTimersByTimeAsync(1);
-    expect(restRead).toHaveBeenCalledTimes(4);
+    const fallbackRequests = restRead.mock.calls.length - 3;
     await vi.advanceTimersByTimeAsync(80);
-    const { result, elapsed: fallbackMs } = await fallback;
-    expect(result).toEqual(recovered);
-    expect(fallbackMs).toBe(5_080);
+    const reads = await fallback;
+    expect(reads).toEqual(Array.from({ length: 5 }, () => ({ result: recovered, elapsed: 5_080 })));
+    const fallbackP95Ms = Math.max(...reads.map(({ elapsed }) => elapsed));
+    console.info({ fallbackRequests, fallbackP95Ms });
+    expect(fallbackRequests).toBe(1);
 
     subscribed(slowSocket, { ...saved, title: "Live snapshot" }, 9);
     await flush();
@@ -439,7 +444,7 @@ describe("writes and remote ops through the live trip cache", () => {
 
     const conciseBytes = Buffer.byteLength(concise.content[0]!.text);
     const detailedBytes = Buffer.byteLength(detailed.content[0]!.text);
-    console.info({ coldMs, warmMs, recoveryMs, fallbackMs, conciseBytes, detailedBytes });
+    console.info({ coldMs, warmMs, recoveryMs, conciseBytes, detailedBytes });
   });
 
   it.each(["before", "after"] as const)(

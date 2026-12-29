@@ -8,7 +8,7 @@ import type { Json0Op } from "../../src/ot/apply.ts";
 import { getTrip } from "../../src/tools/get-trip.ts";
 import { submitOp } from "../../src/tools/shared.ts";
 import type { RestClient } from "../../src/transport/rest.ts";
-import type { ShareDBClient, ShareDBPool } from "../../src/transport/sharedb.ts";
+import type { ShareDBPool } from "../../src/transport/sharedb.ts";
 import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
 
 class FakeShareDBClient extends EventEmitter {
@@ -71,7 +71,7 @@ class FakeShareDBPool {
     return client;
   }
 
-  evict(tripKey: string, expectedClient?: ShareDBClient): boolean {
+  evict(tripKey: string, expectedClient?: FakeShareDBClient): boolean {
     const client = this.clients.get(tripKey);
     if (!client || (expectedClient && client !== expectedClient)) return false;
     this.clients.delete(tripKey);
@@ -343,6 +343,138 @@ describe("TripCache.read", () => {
     expect(getTrip).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["invalidate", "clear"] as const)(
+    "starts fresh fallback after %s and leaves it shareable when the previous request settles",
+    async (reset) => {
+      const { cache, pool, getTrip: rest } = makeCache();
+      const client = pool.get("tripA");
+      const subscribe = client.subscribe.bind(client);
+      vi.spyOn(client, "subscribe").mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return subscribe();
+      });
+
+      const previous = Promise.withResolvers<{ title: string }>();
+      const fresh = Promise.withResolvers<{ title: string }>();
+      rest.mockReturnValueOnce(previous.promise).mockReturnValueOnce(fresh.promise);
+      const firstRead = cache.read("tripA", 10);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(rest).toHaveBeenCalledTimes(1);
+
+      cache[reset]("tripA");
+      const secondRead = cache.read("tripA", 10);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(rest).toHaveBeenCalledTimes(2);
+
+      previous.resolve({ title: "Previous REST snapshot" });
+      expect((await firstRead).title).toBe("Previous REST snapshot");
+      const thirdRead = cache.read("tripA", 10);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(rest).toHaveBeenCalledTimes(2);
+
+      fresh.resolve({ title: "Fresh REST snapshot" });
+      expect((await secondRead).title).toBe("Fresh REST snapshot");
+      expect(await thirdRead).toBe(await secondRead);
+      await vi.advanceTimersByTimeAsync(70);
+    },
+  );
+
+  it("starts a new fallback after a live subscription disconnects", async () => {
+    const { cache, pool, getTrip: rest } = makeCache();
+    const client = pool.get("tripA");
+    const subscribe = client.subscribe.bind(client);
+    vi.spyOn(client, "subscribe").mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return subscribe();
+    });
+    const previous = Promise.withResolvers<{ title: string }>();
+    rest.mockReturnValueOnce(previous.promise);
+    const firstRead = cache.read("tripA", 10);
+    await vi.advanceTimersByTimeAsync(20);
+    expect((await cache.get("tripA")).title).toBe("tripA snapshot 1");
+
+    client.disconnect();
+    const replacement = pool.get("tripA");
+    const resubscribe = replacement.subscribe.bind(replacement);
+    vi.spyOn(replacement, "subscribe").mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return resubscribe();
+    });
+    const secondRead = cache.read("tripA", 10);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(rest).toHaveBeenCalledTimes(2);
+    expect((await secondRead).title).toBe("REST snapshot");
+
+    await vi.advanceTimersByTimeAsync(10);
+    previous.resolve({ title: "Previous REST snapshot" });
+    expect((await firstRead).title).toBe("tripA snapshot 2");
+  });
+
+  it("starts a new fallback after a subscription fails before it is cached", async () => {
+    const { cache, pool, getTrip: rest } = makeCache();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const pendingSubscription =
+      Promise.withResolvers<Awaited<ReturnType<FakeShareDBClient["subscribe"]>>>();
+    vi.spyOn(pool.get("tripA"), "subscribe").mockReturnValueOnce(pendingSubscription.promise);
+
+    const previous = Promise.withResolvers<{ title: string }>();
+    rest.mockReturnValueOnce(previous.promise);
+    const firstRead = cache.read("tripA", 10);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(rest).toHaveBeenCalledTimes(1);
+
+    pendingSubscription.reject(new WanderlogError("Socket closed before subscribe", "ws_closed"));
+    await vi.advanceTimersByTimeAsync(0);
+    const replacement = pool.get("tripA");
+    const subscribe = replacement.subscribe.bind(replacement);
+    vi.spyOn(replacement, "subscribe").mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return subscribe();
+    });
+    const secondRead = cache.read("tripA", 10);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(rest).toHaveBeenCalledTimes(2);
+    expect((await secondRead).title).toBe("REST snapshot");
+
+    previous.resolve({ title: "Previous REST snapshot" });
+    expect((await firstRead).title).toBe("Previous REST snapshot");
+    await vi.advanceTimersByTimeAsync(10);
+    expect((await cache.get("tripA")).title).toBe("tripA snapshot 2");
+  });
+
+  it.each(["auth_expired", "not_found"])(
+    "propagates a shared fallback %s and lets a later reader retry",
+    async (code) => {
+      const { cache, pool, getTrip: rest } = makeCache();
+      const client = pool.get("tripA");
+      const subscribe = client.subscribe.bind(client);
+      vi.spyOn(client, "subscribe").mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return subscribe();
+      });
+      const pending = Promise.withResolvers<{ title: string }>();
+      rest.mockReturnValueOnce(pending.promise);
+
+      const reads = Promise.allSettled([cache.read("tripA", 10), cache.read("tripA", 10)]);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(rest).toHaveBeenCalledTimes(1);
+      const error = new WanderlogError("REST fallback failed", code);
+      pending.reject(error);
+      expect(await reads).toEqual(
+        Array.from({ length: 2 }, () => ({
+          status: "rejected",
+          reason: error,
+        })),
+      );
+
+      const retry = cache.read("tripA", 10);
+      await vi.advanceTimersByTimeAsync(10);
+      expect((await retry).title).toBe("REST snapshot");
+      expect(rest).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(80);
+    },
+  );
+
   it("prefers a write acknowledged while the REST fallback is in flight", async () => {
     const { cache, pool, getTrip: rest } = makeCache();
     const client = pool.get("tripA");
@@ -353,9 +485,9 @@ describe("TripCache.read", () => {
     });
     const pending = Promise.withResolvers<{ title: string }>();
     rest.mockReturnValueOnce(pending.promise);
-    const read = cache.read("tripA", 10);
+    const reads = [cache.read("tripA", 10), cache.read("tripA", 10)];
     await vi.advanceTimersByTimeAsync(10);
-    expect(rest).toHaveBeenCalledWith("tripA");
+    expect(rest).toHaveBeenCalledExactlyOnceWith("tripA");
     await vi.advanceTimersByTimeAsync(10);
     const entry = await cache.getEntry("tripA");
     cache.applyLocalOp(
@@ -364,7 +496,7 @@ describe("TripCache.read", () => {
       entry.version + 1,
     );
     pending.resolve({ title: "Old" });
-    expect(await read).toBe(entry.snapshot);
+    for (const read of reads) expect(await read).toBe(entry.snapshot);
     expect(entry.snapshot.title).toBe("Updated");
   });
 
