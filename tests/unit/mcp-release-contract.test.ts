@@ -2,8 +2,12 @@ import { readFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { loadConfig } from "../../src/config.ts";
 import type { AppContext } from "../../src/context.ts";
 import { buildServer } from "../../src/server.ts";
+
+const optimizationPreview = "wanderlog_optimize_itinerary";
+const optimizationApply = "wanderlog_apply_itinerary_optimization";
 
 describe("MCP release contract", () => {
   const getUser = vi.fn(async () => {
@@ -34,6 +38,14 @@ describe("MCP release contract", () => {
       name: manifest.name,
       version: manifest.version,
     });
+    const lockfile = JSON.parse(
+      readFileSync(new URL("../../package-lock.json", import.meta.url), "utf8"),
+    );
+    expect(lockfile).toMatchObject({
+      name: manifest.name,
+      version: manifest.version,
+      packages: { "": { name: manifest.name, version: manifest.version } },
+    });
     expect(client.getServerCapabilities()?.tools).toBeDefined();
 
     const names: string[] = [];
@@ -50,6 +62,83 @@ describe("MCP release contract", () => {
     } while (cursor);
     expect(names).not.toHaveLength(0);
     expect(new Set(names).size).toBe(names.length);
+    expect(names).not.toContain(optimizationPreview);
+    expect(names).not.toContain(optimizationApply);
+  });
+
+  it("advertises matching optimization inputs and validates approvals before authentication", async () => {
+    const config = loadConfig({
+      WANDERLOG_COOKIE: "s%3Afake",
+      WANDERLOG_ENABLE_OPTIMIZATION: "1",
+    });
+    const optedIn = buildServer({ config, rest: { getUser } } as unknown as AppContext);
+    const optedInClient = new Client({ name: "mcp-opt-in-release", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    try {
+      await optedIn.connect(serverTransport);
+      await optedInClient.connect(clientTransport);
+      const tools = new Map(
+        (await optedInClient.listTools()).tools.map((tool) => [tool.name, tool]),
+      );
+      const preview = tools.get(optimizationPreview)!;
+      const apply = tools.get(optimizationApply)!;
+      expect(preview.title).toBeTruthy();
+      expect(apply.title).toBeTruthy();
+      expect(preview.description).toContain("read-only");
+      expect(apply.description).toContain("after the user approves");
+      expect(preview.annotations).toMatchObject({
+        readOnlyHint: true,
+        destructiveHint: false,
+        openWorldHint: true,
+      });
+      expect(apply.annotations).toMatchObject({
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: true,
+      });
+      expect(preview.inputSchema).toMatchObject({
+        additionalProperties: false,
+        required: ["trip_key", "days"],
+        properties: {
+          allow_day_changes: { default: false },
+          mode: { enum: ["driving", "walking", "transit"] },
+          days: {
+            minItems: 1,
+            maxItems: 7,
+            items: {
+              additionalProperties: false,
+              properties: {
+                breaks: { maxItems: 4, items: { additionalProperties: false } },
+              },
+            },
+          },
+          stops: { maxItems: 16, items: { additionalProperties: false } },
+        },
+      });
+      expect(preview.inputSchema.properties).not.toHaveProperty("approval_token");
+      expect(apply.inputSchema.additionalProperties).toBe(false);
+      expect(apply.inputSchema.required).toEqual(["trip_key", "days", "approval_token"]);
+      const { approval_token: token, ...applyProperties } = apply.inputSchema.properties!;
+      expect(applyProperties).toEqual(preview.inputSchema.properties);
+      expect(token).toMatchObject({ type: "string", pattern: "^[a-f0-9]{64}$" });
+
+      const input = { trip_key: "fixture", days: [{ day: "day 1" }] };
+      for (const [name, args] of [
+        [optimizationApply, input],
+        [optimizationApply, { ...input, approval_token: "a".repeat(63) }],
+        [optimizationApply, { ...input, approval_token: "A".repeat(64) }],
+        [optimizationPreview, { ...input, approval_token: "a".repeat(64) }],
+        [optimizationPreview, { ...input, days: [{ day: "day 1", unknown_option: true }] }],
+      ] as const) {
+        const response = await optedInClient.callTool({ name, arguments: args });
+        expect(response.isError, name).toBe(true);
+      }
+      expect(getUser).not.toHaveBeenCalled();
+    } finally {
+      await optedInClient.close();
+      await optedIn.close();
+    }
   });
 
   it("advertises selectors, approval controls and read-only hints for advanced tools", async () => {

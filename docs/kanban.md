@@ -133,7 +133,7 @@
 - [x] 更新版本、鎖檔、README、CHANGELOG 與 [Release Notes](release-notes-v0.8.0.md)。
 - [x] 重跑 MCP schema、跨工具回歸與 HTTP Secrets 相容性驗證。固定私人行程僅唯讀，所有暫存寫入行程於測後確認清理。
 
-## 🚧 v0.9.0 選配行程最佳化外掛
+## ✅ v0.9.0 選配行程最佳化外掛（完成發布準備，尚未發布）
 
 ### ✅ 第一批（唯讀提案，從 main 的 47ae3b3 開始）
 
@@ -151,9 +151,12 @@
 - [x] 已核准在送出前重新讀取，核對版本及內容指紋。Wanderlog 可能接受在最後比對與送出之間成為舊版本的操作。
 - [x] 驗證核准後套用、單次憑證、單批提交、安全備份、操作回復與讀回驗證。以私人暫存行程通過寫入、重播拒絕與復原，並驗證清理。
 
-### 📍 第三批（整合與發布準備）
+### ✅ 第三批（整合與發布準備，從 main 的 d966211 開始）
 
-- [ ] MCP schema、HTTP Secrets、回歸測試、版本、鎖檔及 Release Notes。
+- [x] 第二批 PR #43 和合併後 main 的 Node.js 22、24、26 CI 均通過。
+- [x] 更新套件與鎖檔至 0.9.0，驗證 npm 封裝清單與已建置 stdio 的 MCP 版本、schema 和 metadata。
+- [x] 以 Cloud HTTP Secrets 重跑 REST、WebSocket、提案、核准套用、重播拒絕、備份、回復及清理。
+- [x] 更新 README、CHANGELOG 與 [Release Notes](release-notes-v0.9.0.md)。
 
 ## ⏸️ v1.0.0 穩定版
 
