@@ -7,9 +7,13 @@ import { buildServer } from "../../src/server.ts";
 import { saveBackup } from "../../src/tools/trip-backup.ts";
 import { bookingTrip, mockBookingContext, place } from "./helpers/booking-fixtures.ts";
 
+const { backupId } = vi.hoisted(() => ({
+  backupId: "00000000-0000-4000-8000-000000000001" as const,
+}));
+
 vi.mock(import("../../src/tools/trip-backup.ts"), async (original) => ({
   ...(await original()),
-  saveBackup: vi.fn(async () => ({ backup_id: "test-backup", path: "test-backup", sections: 1 })),
+  saveBackup: vi.fn(async () => ({ backup_id: backupId, path: "test-backup", sections: 1 })),
 }));
 
 async function propose() {
@@ -82,7 +86,7 @@ describe("optimization approval and write safety", () => {
 
     expect(await apply()).toEqual({
       isError: undefined,
-      body: { status: "applied", backup_id: "test-backup" },
+      body: { status: "applied", backup_id: backupId },
     });
     expect(getTrip).toHaveBeenCalledTimes(2);
     expect(cache.invalidate).toHaveBeenCalledWith(entry.snapshot.key, entry.client);
@@ -113,7 +117,7 @@ describe("optimization approval and write safety", () => {
     const result = await apply();
     expect(result).toMatchObject({
       isError: true,
-      body: { status: "unverified", backup_id: "test-backup" },
+      body: { status: "unverified", backup_id: backupId },
     });
     expect(JSON.stringify(result)).not.toContain("private endpoint");
     expect(cache.invalidate).toHaveBeenCalledWith(entry.snapshot.key, entry.client);
@@ -128,7 +132,7 @@ describe("optimization approval and write safety", () => {
       isError: true,
       body: {
         status: "rejected",
-        backup_id: "test-backup",
+        backup_id: backupId,
         message: "Wanderlog rejected the update. Read the trip and preview again.",
       },
     });
@@ -145,7 +149,7 @@ describe("optimization approval and write safety", () => {
     });
     expect(await apply()).toMatchObject({
       isError: true,
-      body: { status: "unverified", concurrent_backup_id: "test-backup" },
+      body: { status: "unverified", concurrent_backup_id: backupId },
     });
     expect(saveBackup).toHaveBeenCalledTimes(2);
     expect(vi.mocked(saveBackup).mock.calls[1]?.[1].itinerary.sections[0]?.heading).toBe(
@@ -199,7 +203,7 @@ describe("optimization approval and write safety", () => {
     getTrip.mockResolvedValueOnce(remote);
     expect(await apply()).toMatchObject({
       isError: true,
-      body: { status: "stale", backup_id: "test-backup" },
+      body: { status: "stale", backup_id: backupId },
     });
     expect(saveBackup).toHaveBeenCalledOnce();
     expect(getTrip).toHaveBeenCalledOnce();
@@ -219,7 +223,7 @@ describe("optimization approval and write safety", () => {
 
     expect(await apply()).toMatchObject({
       isError: true,
-      body: { status: "stale", backup_id: "test-backup" },
+      body: { status: "stale", backup_id: backupId },
     });
     expect(saveBackup).toHaveBeenCalledOnce();
     expect(submit).not.toHaveBeenCalled();
@@ -241,7 +245,7 @@ describe("optimization approval and write safety", () => {
       isError: true,
       body: {
         status: "unverified",
-        backup_id: "test-backup",
+        backup_id: backupId,
         message:
           "Wanderlog may have saved the changes. Read the trip before retrying or restoring the backup.",
       },
