@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Share a pending REST fallback across concurrent itinerary reads of the same trip to avoid duplicate requests during a slow subscription.
 - Mark trip listing and itinerary reads as read-only in MCP tool metadata.
 
 ## [0.9.0]
