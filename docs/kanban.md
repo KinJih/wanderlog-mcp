@@ -221,10 +221,15 @@ WANDERLOG_RUN_LARGE_TRIP_BENCHMARK=1 node node_modules/vitest/vitest.mjs run tes
 node node_modules/vitest/vitest.mjs run tests/unit/sharedb-connection.test.ts -t 'measures large' --reporter=verbose --silent=false
 ```
 
+### 第五批寫入結果（基準 c0b33e4）
+
+- [x] 用實際 ShareDB 傳輸流程與模擬 WebSocket 核對 `add_note` 送出前斷線、上游拒絕、送出後斷線與確認逾時。後兩者沿用原錯誤文字，附加先讀回再重試的提示。四種失敗都不重送。
+- [x] 最佳化套用以 MCP 契約測試核對既有 `rejected`、`isError` 與文字。可判定的拒絕另附 `write_outcome`，區分 `not_sent` 與 `rejected`。送出後的讀回失敗維持 `unverified`。
+
 #### 📍 後續工作
 
 - [ ] P1 客戶端相容性。工具動詞混用（`edit_flight`／`update_hotel`），定位有 `day`、`source_day`、`target_day` 及各式參照，schema 對未知欄位的宣告也不一致。以第二批建立的 v0.9.0 契約驗收。改名、刪除舊參數、變更必填欄位或加嚴驗證前，先證明舊呼叫可透過別名或轉接繼續執行，並公布遷移方式。
-- [ ] P1 錯誤與回應契約。部分工具以 `isError` 與純文字回報，最佳化及部分進階工具使用文字內 JSON，SDK 驗證與工具業務驗證走不同路徑。第二批已鎖定代表性錯誤及最佳化狀態。接著需核對其他寫入工具，以及提交期間已知未送出的 `ws_not_open` 與上游明確拒絕共用 `rejected` 的訊息精度。新增機器可讀欄位時，相容測試須保留舊文字與狀態判定。
+- [ ] P1 錯誤與回應契約。第五批已涵蓋 ShareDB 確認逾時、送出後斷線及最佳化未送出與拒絕的區分。後續核對 REST 寫入、ShareDB 無序號錯誤，以及已確認提交後本機套用失敗的回應。以 MCP 呼叫確認結果未確認時不建議直接重試，並保留既有 `isError`、文字與狀態判定。
 - [ ] P1 冷讀及斷線成本。#93 已完成主要策略，待量化的價值是減少冷讀 REST 與 WebSocket 串行等待、避免超時時每個讀取再取完整 REST，以及限定整體尾延遲。第三批已取得真實暫存行程基線，第四批已合併並行的 REST fallback。後續先量化前置 REST 與訂閱各階段耗時及慢連線尾延遲，再評估串行等待與整體逾時的改善。驗收仍須保留認證與 404、寫入的 live-only 快照，以及競合時優先取新快照的行為。
 - [ ] P2 大行程輸出。全行程詳細回應在 134 景點樣本已達 19,422 bytes，目前 `get_trip` 可選單日而無分頁。以更大型、含長筆記及中日文的 fixture 設 UTF-8 預算。若提供範圍或分頁，驗收須覆蓋跨頁完整性，既有完整輸出維持可用。
 - [ ] P2 metadata 與方案實證。逐項核對唯讀、破壞性、冪等和外部服務提示，涵蓋預覽與實際提交。免費帳號先以私人暫存行程重驗轉寄、分享權限、媒體限制和 Google Maps 匯出資格。驗收記錄帳號方案、操作與讀回證據，未知項目保留待驗。Pro 功能待有適當帳號及授權時驗證。

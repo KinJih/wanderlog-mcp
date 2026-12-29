@@ -4,6 +4,7 @@ import { TripCache } from "../../src/cache/trip-cache.ts";
 import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import { addHotel } from "../../src/tools/add-hotel.ts";
+import { addNote } from "../../src/tools/add-note.ts";
 import { annotatePlace } from "../../src/tools/annotate-place.ts";
 import { getTrip } from "../../src/tools/get-trip.ts";
 import { moveBlock } from "../../src/tools/move-block.ts";
@@ -636,6 +637,34 @@ describe("writes and remote ops through the live trip cache", () => {
     expect(replacement.sent.at(-1)).toMatchObject({ v: 10 });
     ackWrite(replacement, 10);
     await assertion;
+  });
+
+  it.each([
+    ["timeout", "Submit op timeout"],
+    ["disconnect", "WebSocket closed"],
+    ["rejection", "Operation rejected"],
+    ["closed before sending", "WebSocket is not open — cannot send frame"],
+  ])("reports an add_note %s without retrying the write", async (failure, message) => {
+    const { socket } = await loadTrip(buildLargeTrip(4, 2));
+    if (failure === "closed before sending") socket.readyState = ws.CLOSED;
+    const writing = addNote(ctx, { trip_key: "tripA", day: "day 1", text: "Bring tickets" });
+    await flush();
+    const writes = socket.sent.filter(({ a }) => a === "op");
+    expect(writes).toHaveLength(failure === "closed before sending" ? 0 : 1);
+
+    if (failure === "timeout") await vi.advanceTimersByTimeAsync(WS_TIMEOUT_MS);
+    if (failure === "disconnect") socket.terminate();
+    if (failure === "rejection") socket.receive({ seq: writes[0]!.seq, error: message });
+
+    const text =
+      failure === "timeout" || failure === "disconnect"
+        ? `${message}\n\nThe write may have been saved. Re-read the trip with wanderlog_get_trip before retrying.`
+        : message;
+    await expect(writing).resolves.toEqual({
+      isError: true,
+      content: [{ type: "text", text }],
+    });
+    expect(socket.sent.filter(({ a }) => a === "op")).toEqual(writes);
   });
 
   it("reports a saved write and evicts the failed replacement subscription", async () => {

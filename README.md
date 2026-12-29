@@ -469,11 +469,13 @@ After authentication and input validation, apply returns a JSON object in the MC
 | `rejected`         | The submit path confirmed the operation did not apply.                 | Re-read the trip and review a new proposal.            |
 | `unverified`       | The operation may have been saved.                                     | Read the trip before a new preview, retry, or restore. |
 
-Only `applied` indicates success. An unverified result may also include a `concurrent_backup_id` for a separately saved concurrent snapshot. A verified apply can be reviewed with `wanderlog_list_operations` and undone with `wanderlog_undo_operation` when the itinerary permits it.
+Only `applied` indicates success. When available, a `rejected` result includes `write_outcome`: `not_sent` means the WebSocket closed before sending, and `rejected` means Wanderlog rejected the submission. In either case, read the trip and request a new proposal and approval. An unverified result may include a `concurrent_backup_id` for a separately saved concurrent snapshot. A verified apply can be reviewed with `wanderlog_list_operations` and undone with `wanderlog_undo_operation` when the itinerary permits it.
 
 ### WebSocket timeout
 
 Set `WANDERLOG_WS_TIMEOUT_MS` in the server environment to change the timeout for each WebSocket handshake, subscription, and submit acknowledgement. The default is 30,000 ms. For a large trip that takes several minutes to subscribe, try `300000`. Values must be decimal integers from 1 through 600000 ms (10 minutes). An invalid value stops startup with a configuration error.
+
+If a write times out waiting for an acknowledgement or the connection closes after sending, read the trip with `wanderlog_get_trip` before retrying. The write may already be saved.
 
 ## Refreshing your cookie
 

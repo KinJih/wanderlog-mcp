@@ -504,9 +504,23 @@ export class ShareDBClient extends EventEmitter {
         clearTimeout(timer);
         reject(err);
       }
-    }).finally(() => {
-      if (this.closedByUser && this.subscribed && this.pendingOps.size === 0) this.close();
-    });
+    })
+      .catch((err: unknown) => {
+        if (
+          err instanceof WanderlogError &&
+          (err.code === "submit_timeout" || err.code === "ws_closed")
+        ) {
+          throw new WanderlogError(
+            err.message,
+            err.code,
+            "The write may have been saved. Re-read the trip with wanderlog_get_trip before retrying.",
+          );
+        }
+        throw err;
+      })
+      .finally(() => {
+        if (this.closedByUser && this.subscribed && this.pendingOps.size === 0) this.close();
+      });
   }
 
   close(options?: { waitForPendingSubmits?: boolean }): void {
