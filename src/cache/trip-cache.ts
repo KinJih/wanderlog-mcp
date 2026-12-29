@@ -109,6 +109,8 @@ export class TripCache {
     const pending = this.subscribing.get(tripKey);
     if (pending) return pending;
 
+    // A failed subscription may have left a fallback for its existing readers.
+    this.restFallbacks.delete(tripKey);
     const promise = this.subscribeAndCache(tripKey);
     this.subscribing.set(tripKey, promise);
     try {

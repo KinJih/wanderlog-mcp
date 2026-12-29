@@ -410,6 +410,38 @@ describe("TripCache.read", () => {
     expect((await firstRead).title).toBe("tripA snapshot 2");
   });
 
+  it("starts a new fallback after a subscription fails before it is cached", async () => {
+    const { cache, pool, getTrip: rest } = makeCache();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const pendingSubscription =
+      Promise.withResolvers<Awaited<ReturnType<FakeShareDBClient["subscribe"]>>>();
+    vi.spyOn(pool.get("tripA"), "subscribe").mockReturnValueOnce(pendingSubscription.promise);
+
+    const previous = Promise.withResolvers<{ title: string }>();
+    rest.mockReturnValueOnce(previous.promise);
+    const firstRead = cache.read("tripA", 10);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(rest).toHaveBeenCalledTimes(1);
+
+    pendingSubscription.reject(new WanderlogError("Socket closed before subscribe", "ws_closed"));
+    await vi.advanceTimersByTimeAsync(0);
+    const replacement = pool.get("tripA");
+    const subscribe = replacement.subscribe.bind(replacement);
+    vi.spyOn(replacement, "subscribe").mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return subscribe();
+    });
+    const secondRead = cache.read("tripA", 10);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(rest).toHaveBeenCalledTimes(2);
+    expect((await secondRead).title).toBe("REST snapshot");
+
+    previous.resolve({ title: "Previous REST snapshot" });
+    expect((await firstRead).title).toBe("Previous REST snapshot");
+    await vi.advanceTimersByTimeAsync(10);
+    expect((await cache.get("tripA")).title).toBe("tripA snapshot 2");
+  });
+
   it.each(["auth_expired", "not_found"])(
     "propagates a shared fallback %s and lets a later reader retry",
     async (code) => {
