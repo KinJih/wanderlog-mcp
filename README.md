@@ -457,7 +457,19 @@ Review the exact proposal with the user. A current, feasible proposal with pendi
 
 Apply rechecks the live snapshot and compares it with REST immediately before submitting one ShareDB operation. The operation updates flexible place order and times, preserving fixed reservations and unselected blocks. Travel-mode overrides and meal breaks are planning inputs. The tool saves a local safety backup before sending and checks the outcome against REST and a fresh WebSocket subscription after sending.
 
-Pause collaborative editing while applying. A server-side edit that arrives between the final check and Wanderlog processing the request may still overlap with the write. ShareDB can accept an operation based on an older snapshot. On an `unverified` result, the write may have landed. Read the trip before a new preview, retry, or restore. The tool may also return a `concurrent_backup_id` for a separately saved concurrent snapshot. A verified apply can be reviewed with `wanderlog_list_operations` and undone with `wanderlog_undo_operation` when the itinerary permits it.
+Pause collaborative editing while applying. A server-side edit that arrives between the final check and Wanderlog processing the request may still overlap with the write. ShareDB can accept an operation based on an older snapshot.
+
+After authentication and input validation, apply returns a JSON object in the MCP text content. Read `status` alongside `isError` before deciding how to proceed.
+
+| Status             | What happened                                                          | Next action                                            |
+| ------------------ | ---------------------------------------------------------------------- | ------------------------------------------------------ |
+| `applied`          | REST and a fresh WebSocket subscription confirmed the approved change. | Keep the `backup_id` for recovery.                     |
+| `stale`            | Approval or snapshot validation stopped the write before sending.      | Review a new proposal.                                 |
+| `preflight_failed` | An account, trip, or backup check failed before sending.               | Resolve the failure and review a new proposal.         |
+| `rejected`         | The submit path confirmed the operation did not apply.                 | Re-read the trip and review a new proposal.            |
+| `unverified`       | The operation may have been saved.                                     | Read the trip before a new preview, retry, or restore. |
+
+Only `applied` indicates success. An unverified result may also include a `concurrent_backup_id` for a separately saved concurrent snapshot. A verified apply can be reviewed with `wanderlog_list_operations` and undone with `wanderlog_undo_operation` when the itinerary permits it.
 
 ### WebSocket timeout
 

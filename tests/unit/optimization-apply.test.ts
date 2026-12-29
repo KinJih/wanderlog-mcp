@@ -1,13 +1,19 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { loadConfig } from "../../src/config.ts";
 import { WanderlogError } from "../../src/errors.ts";
-import { applyItineraryOptimization } from "../../src/tools/optimization-apply.ts";
-import { optimizeItinerary } from "../../src/tools/optimize-itinerary.ts";
+import { buildServer } from "../../src/server.ts";
 import { saveBackup } from "../../src/tools/trip-backup.ts";
 import { bookingTrip, mockBookingContext, place } from "./helpers/booking-fixtures.ts";
 
+const { backupId } = vi.hoisted(() => ({
+  backupId: "00000000-0000-4000-8000-000000000001" as const,
+}));
+
 vi.mock(import("../../src/tools/trip-backup.ts"), async (original) => ({
   ...(await original()),
-  saveBackup: vi.fn(async () => ({ backup_id: "test-backup", path: "test-backup", sections: 1 })),
+  saveBackup: vi.fn(async () => ({ backup_id: backupId, path: "test-backup", sections: 1 })),
 }));
 
 async function propose() {
@@ -22,16 +28,40 @@ async function propose() {
   Object.assign(ctx.rest, { getTrip, getUser });
   Object.assign(ctx.tripCache, { peekSubscribed: vi.fn(() => entry) });
   const input = { trip_key: trip.key, days: [{ day: "day 1", start: "09:00", end: "21:00" }] };
-  const preview = await optimizeItinerary(ctx, input);
-  const { approval_token } = JSON.parse(preview.content[0]!.text) as { approval_token: string };
+  ctx.authenticated = true;
+  ctx.config = loadConfig({
+    WANDERLOG_COOKIE: "s%3Afake",
+    WANDERLOG_ENABLE_OPTIMIZATION: "1",
+  });
+  const server = buildServer(ctx);
+  const mcp = new Client({ name: "optimization-contract-test", version: "1.0.0" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  onTestFinished(async () => {
+    await mcp.close();
+    await server.close();
+  });
+  await server.connect(serverTransport);
+  await mcp.connect(clientTransport);
+
+  async function call(name: string, args: Record<string, unknown>) {
+    const result = await mcp.callTool({ name, arguments: args });
+    const content = result.content;
+    expect(content).toMatchObject([{ type: "text", text: expect.any(String) }]);
+    const [block] = content as [{ text: string }];
+    return { isError: result.isError, body: JSON.parse(block.text) as unknown };
+  }
+
+  const preview = await call("wanderlog_optimize_itinerary", input);
+  expect(preview.isError).toBeUndefined();
+  const { approval_token } = preview.body as { approval_token: string };
   expect(typeof approval_token === "string").toBe(true);
   expect(submit).not.toHaveBeenCalled();
   const args = { ...input, approval_token };
   async function apply(override: Partial<typeof args> = {}) {
-    const response = await applyItineraryOptimization(ctx, { ...args, ...override });
+    const response = await call("wanderlog_apply_itinerary_optimization", { ...args, ...override });
     return {
       isError: response.isError,
-      body: JSON.parse(response.content[0]!.text) as {
+      body: response.body as {
         status: string;
         backup_id?: string;
         message?: string;
@@ -47,6 +77,38 @@ describe("optimization approval and write safety", () => {
     vi.clearAllMocks();
   });
 
+  it("reports applied only after verifying the saved write via REST and a fresh subscription", async () => {
+    const { apply, entry, cache, submit, getTrip } = await propose();
+    cache.getEntry.mockResolvedValueOnce(entry).mockImplementationOnce(async () => ({
+      ...entry,
+      snapshot: structuredClone(entry.snapshot),
+    }));
+
+    expect(await apply()).toEqual({
+      isError: undefined,
+      body: { status: "applied", backup_id: backupId },
+    });
+    expect(getTrip).toHaveBeenCalledTimes(2);
+    expect(cache.invalidate).toHaveBeenCalledWith(entry.snapshot.key, entry.client);
+    expect(cache.getEntry).toHaveBeenCalledTimes(2); // apply and verification
+    expect(submit).toHaveBeenCalledOnce();
+    expect(await apply()).toMatchObject({ isError: true, body: { status: "stale" } });
+    expect(submit).toHaveBeenCalledOnce();
+  });
+
+  it("reports a backup failure before sending without exposing the underlying error", async () => {
+    const { apply, submit } = await propose();
+    vi.mocked(saveBackup).mockRejectedValueOnce(new Error("Sensitive filesystem error"));
+    expect(await apply()).toEqual({
+      isError: true,
+      body: {
+        status: "preflight_failed",
+        message: "The account, trip, or safety backup could not be verified. No update was sent.",
+      },
+    });
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   it("invalidates the acknowledged local result if REST verification fails", async () => {
     const { apply, entry, cache, submit, getTrip } = await propose();
     getTrip
@@ -55,7 +117,7 @@ describe("optimization approval and write safety", () => {
     const result = await apply();
     expect(result).toMatchObject({
       isError: true,
-      body: { status: "unverified", backup_id: "test-backup" },
+      body: { status: "unverified", backup_id: backupId },
     });
     expect(JSON.stringify(result)).not.toContain("private endpoint");
     expect(cache.invalidate).toHaveBeenCalledWith(entry.snapshot.key, entry.client);
@@ -66,7 +128,14 @@ describe("optimization approval and write safety", () => {
   it("does not retry after a confirmed rate limit", async () => {
     const { apply, submit } = await propose();
     submit.mockRejectedValueOnce(new WanderlogError("Rate limit", "rate_limited"));
-    expect(await apply()).toMatchObject({ isError: true, body: { status: "rejected" } });
+    expect(await apply()).toEqual({
+      isError: true,
+      body: {
+        status: "rejected",
+        backup_id: backupId,
+        message: "Wanderlog rejected the update. Read the trip and preview again.",
+      },
+    });
     expect(submit).toHaveBeenCalledOnce();
   });
 
@@ -80,7 +149,7 @@ describe("optimization approval and write safety", () => {
     });
     expect(await apply()).toMatchObject({
       isError: true,
-      body: { status: "unverified", concurrent_backup_id: "test-backup" },
+      body: { status: "unverified", concurrent_backup_id: backupId },
     });
     expect(saveBackup).toHaveBeenCalledTimes(2);
     expect(vi.mocked(saveBackup).mock.calls[1]?.[1].itinerary.sections[0]?.heading).toBe(
@@ -134,7 +203,7 @@ describe("optimization approval and write safety", () => {
     getTrip.mockResolvedValueOnce(remote);
     expect(await apply()).toMatchObject({
       isError: true,
-      body: { status: "stale", backup_id: "test-backup" },
+      body: { status: "stale", backup_id: backupId },
     });
     expect(saveBackup).toHaveBeenCalledOnce();
     expect(getTrip).toHaveBeenCalledOnce();
@@ -154,7 +223,7 @@ describe("optimization approval and write safety", () => {
 
     expect(await apply()).toMatchObject({
       isError: true,
-      body: { status: "stale", backup_id: "test-backup" },
+      body: { status: "stale", backup_id: backupId },
     });
     expect(saveBackup).toHaveBeenCalledOnce();
     expect(submit).not.toHaveBeenCalled();
@@ -176,7 +245,7 @@ describe("optimization approval and write safety", () => {
       isError: true,
       body: {
         status: "unverified",
-        backup_id: "test-backup",
+        backup_id: backupId,
         message:
           "Wanderlog may have saved the changes. Read the trip before retrying or restoring the backup.",
       },
