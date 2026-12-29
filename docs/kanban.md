@@ -1,6 +1,6 @@
 # Wanderlog MCP 開發計畫與交接
 
-以 v0.7.0 為基準。優先補齊 Wanderlog 免費版功能，維持現有工具與參數相容。暫緩官方 Pro 路線最佳化、需訂閱的匯出與其他無法驗證的付費功能。Google Maps 匯出待確認免費版權限。無自建 AI 服務計畫。
+以 v0.9.0 為基準。優先補齊 Wanderlog 免費版功能，維持現有工具與參數相容。暫緩官方 Pro 路線最佳化、需訂閱的匯出與其他無法驗證的付費功能。Google Maps 匯出列於官方 Pro 功能表，免費版是否有有限額度待驗。無自建 AI 服務計畫。
 
 ## ✅ v0.6.0 基本操作（PR #29、#30 已合併，已發布 v0.6.0）
 
@@ -133,7 +133,7 @@
 - [x] 更新版本、鎖檔、README、CHANGELOG 與 [Release Notes](release-notes-v0.8.0.md)。
 - [x] 重跑 MCP schema、跨工具回歸與 HTTP Secrets 相容性驗證。固定私人行程僅唯讀，所有暫存寫入行程於測後確認清理。
 
-## ✅ v0.9.0 選配行程最佳化外掛（完成發布準備，尚未發布）
+## ✅ v0.9.0 選配行程最佳化外掛（已正式發布）
 
 ### ✅ 第一批（唯讀提案，從 main 的 47ae3b3 開始）
 
@@ -158,11 +158,44 @@
 - [x] 以 Cloud HTTP Secrets 重跑 REST、WebSocket、提案、核准套用、重播拒絕、備份、回復及清理。
 - [x] 更新 README、CHANGELOG 與 [Release Notes](release-notes-v0.9.0.md)。
 
-## ⏸️ v1.0.0 穩定版
+## 🚧 v1.0.0 穩定版
 
-- [ ] 檢查免費版覆蓋率、工具命名、參數一致性及文件
-- [ ] 持續改善大型行程首次讀取、回傳長度、WebSocket 恢復，評估 upstream PR #93
-- [ ] 完整整合測試、安全性及隱私檢查
+### ✅ 第一批盤點與驗證（基準 471cb89）
+
+- [x] GitHub 已發布 [v0.9.0](https://github.com/KinJih/wanderlog-mcp/releases/tag/v0.9.0)。標籤和開工時的 main 均指向 471cb89，該提交的 [main CI](https://github.com/KinJih/wanderlog-mcp/actions/runs/52459258397) 在 Node.js 22、24、26 均通過。
+- [x] 透過 MCP `tools/list` 核對 README。預設 81 項工具，開啟最佳化後 83 項，文件都有列出。名稱均使用 `wanderlog_` 與 snake_case，且都有 title。66 項宣告 `additionalProperties: false`，38 項在本批修正後仍無 annotations，全部未宣告 outputSchema。已補上 `list_trips` 與 `get_trip` 的唯讀提示並驗證 MCP 註冊。
+- [x] 固定私人測試行程唯讀核對通過。使用 `node node_modules/vitest/vitest.mjs run tests/integration/optimization-apply.test.ts`，在當次建立且驗明身分的私人暫存行程上驗證提案、核准套用、REST 與 WebSocket 讀回、重播拒絕及復原，完成清理並核對無本次殘留。另新增最後一次 REST 核對期間 WebSocket 有更新的回歸測試，結果為送出前 `stale`，已有備份且未提交。已嘗試送出而無法確認時維持 `unverified`，應先讀回。最後比對到送出之間仍有並行寫入窗口。
+- [x] 重跑 `node node_modules/vitest/vitest.mjs run tests/integration/optimization-version-guard.test.ts`。兩個客戶端以同一版本送出的 2 筆操作皆確認成功，並由 REST 與重新訂閱核對落地。暫存行程已確認清除。
+- [x] [上游 #93](https://github.com/shaikhspeare/wanderlog-mcp/pull/93) 的暖快取、冷讀 5 秒等待上限、REST fallback、背景暖快取及讀取工具接線已納入（e2a9724、23fff3a）。本分支另已處理較短的 WebSocket timeout，並在 REST 與寫入交錯時優先採用完成訂閱的快照。README 的「尚未納入」說明已更新。
+
+#### 免費版工作流程
+
+官方首頁提供功能索引與 Pro 功能表。本表依工具註冊、現有測試與歷史實測盤點覆蓋率，方案權限未逐項以免費帳號重驗。[Wanderlog 官方功能](https://wanderlog.com/)
+
+| 流程 | MCP 覆蓋與缺口 |
+| --- | --- |
+| 建立與規劃旅行 | 建立、列出、複製、改名、調整日期，搜尋景點、指南及住宿。支援日程、清單、筆記、檢查清單、停留時間、地圖標記與交通時間。 |
+| 整理預訂 | 可新增、編輯、移除航班、住宿、地面交通與租車紀錄，也可取轉寄地址。訂單管理在業者端完成。郵件轉寄後的解析與 Gmail 自動匯入未實測，後者無 MCP 工具。 |
+| 預算、分帳與還款 | 支援預算、費用、幣別、成員分帳、還款。真正雙人及跨幣別情境有歷史實測，本批未重驗。 |
+| 協作、分享與旅誌 | 可列出成員、邀請／移除編輯者、產生唯讀連結，支援旅誌 CRUD、讀公開指南。個別角色切換、撤銷舊連結、發佈公開指南及以第二帳號寫入仍有缺口。 |
+| 匯出與 Pro | MCP 可產生 Markdown、CSV、iCalendar。官方 Pro 表列離線存取、原生路線最佳化、無限附件及 Google Maps 匯出，免費帳號是否可執行有限次 Google Maps 匯出待驗。MCP 可管理既有媒體引用，無新檔上傳工具。MCP 選配最佳化由本機演算法處理。 |
+
+#### 大型行程基線
+
+使用合成 134 景點／14 天的 fixture。假時鐘下 REST 80 ms、WebSocket 握手後訂閱確認 120 ms。冷讀 200 ms，暖讀 0 ms 模擬等待，斷線後下一次讀取 200 ms 且取得新快照。延遲訂閱時 5,000 ms 啟動第二次 REST，5,080 ms 回傳，晚到的 WebSocket 快照仍能暖快取。輸出文字的 UTF-8 大小為精簡 6,055 bytes、詳細 19,422 bytes。這些是固定輸入下的控制流程與文字大小基線。真實大型行程的網路延遲分布待量測。
+
+```sh
+node node_modules/vitest/vitest.mjs run tests/unit/sharedb-connection.test.ts -t 'measures large' --reporter=verbose --silent=false
+```
+
+#### 📍 後續工作
+
+- [ ] P1 客戶端相容性。工具動詞混用（`edit_flight`／`update_hotel`），定位有 `day`、`source_day`、`target_day` 及各式參照，schema 對未知欄位的宣告也不一致。驗收時以 v0.9.0 的 `tools/list` 和有效呼叫固定契約。改名、刪除舊參數、變更必填欄位或加嚴驗證前，先證明舊呼叫可透過別名或轉接繼續執行，並公布遷移方式。
+- [ ] P1 錯誤與回應契約。部分工具以 `isError` 與純文字回報，最佳化及部分進階工具使用文字內 JSON，SDK 驗證與工具業務驗證走不同路徑。驗收涵蓋未登入、無效參數、歧義、找不到、送出前取消、明確拒絕、已送出未確認與已驗證成功。新增機器可讀欄位時，相容測試須保留舊文字與狀態判定。
+- [ ] P1 冷讀及斷線成本。#93 已完成主要策略，待量化的價值是減少冷讀 REST 與 WebSocket 串行等待、避免超時時每個讀取再取完整 REST，以及限定整體尾延遲。驗收比較固定大型 fixture 與新建私人暫存行程的冷讀及重連 p50／p95 和請求數，保留 404／認證錯誤、寫入的 live-only 快照，以及同時寫入時優先取新快照的行為。
+- [ ] P2 大行程輸出。全行程詳細回應在 134 景點樣本已達 19,422 bytes，目前 `get_trip` 可選單日而無分頁。以更大型、含長筆記及中日文的 fixture 設 UTF-8 預算。若提供範圍或分頁，驗收須覆蓋跨頁完整性，既有完整輸出維持可用。
+- [ ] P2 metadata 與方案實證。逐項核對唯讀、破壞性、冪等和外部服務提示，涵蓋預覽與實際提交。免費帳號先以私人暫存行程重驗轉寄、分享權限、媒體限制和 Google Maps 匯出資格。驗收記錄帳號方案、操作與讀回證據，未知項目保留待驗。Pro 功能待有適當帳號及授權時驗證。
+- [ ] 發布前完整整合、安全與隱私驗證。驗收含授權失效、私人行程與連結權限、憑證及私人識別資料不外洩，以及當批納入功能的 REST／重新訂閱比對；所有寫入以當次私人暫存行程執行，核對清理與零殘留後記錄結果。
 
 ## 每批交付
 

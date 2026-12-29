@@ -5,12 +5,14 @@ import type { AppContext } from "../../src/context.ts";
 import { applyOp, type Json0Op } from "../../src/ot/apply.ts";
 import { addHotel } from "../../src/tools/add-hotel.ts";
 import { annotatePlace } from "../../src/tools/annotate-place.ts";
+import { getTrip } from "../../src/tools/get-trip.ts";
 import { moveBlock } from "../../src/tools/move-block.ts";
 import { movePlace } from "../../src/tools/move-place.ts";
 import { reorderPlaces } from "../../src/tools/reorder-places.ts";
 import { submitOp } from "../../src/tools/shared.ts";
 import { ShareDBClient, ShareDBPool, WS_TIMEOUT_MS } from "../../src/transport/sharedb.ts";
 import { isPlaceBlock } from "../../src/types.ts";
+import { buildLargeTrip } from "../fixtures/large-trip.ts";
 import { queenstownTrip } from "../fixtures/queenstown-trip.ts";
 
 vi.mock("ws", async () => {
@@ -365,6 +367,80 @@ describe("writes and remote ops through the live trip cache", () => {
     expect(write.a).toBe("op");
     socket.receive({ ...remoteFrame, src: "sess", seq: write.seq, v, op });
   }
+
+  it("measures large itinerary reads and replaces a disconnected snapshot", async () => {
+    const trip = buildLargeTrip();
+    let saved = trip;
+    const restRead = vi.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      return saved;
+    });
+    ctx.rest.getTrip = restRead;
+    vi.mocked(ctx.rest.getTripWithResources).mockImplementation(async () => ({
+      tripPlan: await restRead(),
+      geos: [],
+    }));
+    const args = { trip_key: "tripA" };
+
+    const start = Date.now();
+    const cold = getTrip(ctx, args);
+    await vi.advanceTimersByTimeAsync(80);
+    const firstSocket = await openSubscription();
+    await vi.advanceTimersByTimeAsync(120);
+    subscribed(firstSocket, trip);
+    const concise = await cold;
+    expect(concise.isError).toBeUndefined();
+    const coldMs = Date.now() - start;
+    expect(coldMs).toBe(200);
+
+    const warmStart = Date.now();
+    const detailed = await getTrip(ctx, { ...args, response_format: "detailed" });
+    expect(detailed.isError).toBeUndefined();
+    const warmMs = Date.now() - warmStart;
+    expect(warmMs).toBe(0);
+    expect(restRead).toHaveBeenCalledTimes(1);
+
+    firstSocket.terminate();
+    saved = { ...trip, title: "Changed while offline" };
+    const recoveryStart = Date.now();
+    const reconnect = getTrip(ctx, args);
+    await vi.advanceTimersByTimeAsync(80);
+    const secondSocket = await openSubscription();
+    expect(secondSocket).not.toBe(firstSocket);
+    await vi.advanceTimersByTimeAsync(120);
+    subscribed(secondSocket, saved, 8);
+    const recovered = await reconnect;
+    const recoveryMs = Date.now() - recoveryStart;
+    expect(recovered.isError).toBeUndefined();
+    expect(recovered.content[0]?.text).toContain(saved.title);
+    expect(recoveryMs).toBe(200);
+
+    tripCache.invalidate(args.trip_key);
+    const fallbackStart = Date.now();
+    const fallback = getTrip(ctx, args).then((result) => ({
+      result,
+      elapsed: Date.now() - fallbackStart,
+    }));
+    await vi.advanceTimersByTimeAsync(80);
+    const slowSocket = await openSubscription();
+    await vi.advanceTimersByTimeAsync(4_919);
+    expect(restRead).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(restRead).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(80);
+    const { result, elapsed: fallbackMs } = await fallback;
+    expect(result).toEqual(recovered);
+    expect(fallbackMs).toBe(5_080);
+
+    subscribed(slowSocket, { ...saved, title: "Live snapshot" }, 9);
+    await flush();
+    expect((await getTrip(ctx, args)).content[0]?.text).toContain("Live snapshot");
+    expect(restRead).toHaveBeenCalledTimes(4);
+
+    const conciseBytes = Buffer.byteLength(concise.content[0]!.text);
+    const detailedBytes = Buffer.byteLength(detailed.content[0]!.text);
+    console.info({ coldMs, warmMs, recoveryMs, fallbackMs, conciseBytes, detailedBytes });
+  });
 
   it.each(["before", "after"] as const)(
     "edits the added hotel after a collaborator prepend is delivered %s the write ack",

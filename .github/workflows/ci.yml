@@ -20,7 +20,13 @@ jobs:
           node-version: ${{ matrix.node-version }}
           cache: npm
       - run: npm ci
-      - run: npm audit signatures
+      # Node 22's bundled npm 10 cannot verify the current npm registry attestations.
+      - name: Verify registry signatures (Node 22)
+        if: matrix.node-version == 22
+        run: npm exec --yes --package=npm@11.21.3 -- npm audit signatures
+      - name: Verify registry signatures
+        if: matrix.node-version != 22
+        run: npm audit signatures
       - run: npm run format:check
       - run: npm run lint
       - run: npm run typecheck
