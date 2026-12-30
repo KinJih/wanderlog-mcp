@@ -508,7 +508,10 @@ export class ShareDBClient extends EventEmitter {
       .catch((err: unknown) => {
         if (
           err instanceof WanderlogError &&
-          (err.code === "submit_timeout" || err.code === "ws_closed")
+          (err.code === "submit_timeout" ||
+            err.code === "ws_closed" ||
+            err.code === "ws_error" ||
+            err.code === "ws_rejected")
         ) {
           throw new WanderlogError(
             err.message,

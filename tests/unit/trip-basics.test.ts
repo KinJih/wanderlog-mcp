@@ -2,7 +2,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { buildServer } from "../../src/server.ts";
 import { expect, it, vi } from "vitest";
+import type { AppContext } from "../../src/context.ts";
+import { WanderlogAuthError, WanderlogError, WanderlogNetworkError } from "../../src/errors.ts";
 import { annotatePlace, batchAnnotatePlaces } from "../../src/tools/annotate-place.ts";
+import { createTrip } from "../../src/tools/create-trip.ts";
 import { deltaPlainText } from "../../src/rich-text.ts";
 import { formatBlockLine } from "../../src/formatters/trip-summary.ts";
 import {
@@ -14,8 +17,70 @@ import { getTravelTimes } from "../../src/tools/get-travel-times.ts";
 import { listMembers } from "../../src/tools/list-members.ts";
 import { reorderPlaces } from "../../src/tools/reorder-places.ts";
 import { setTravelMode } from "../../src/tools/set-travel-mode.ts";
+import { RestClient } from "../../src/transport/rest.ts";
 import type { ChecklistBlock, PlaceBlock } from "../../src/types.ts";
 import { bookingTrip, mockBookingContext, place } from "./helpers/booking-fixtures.ts";
+
+it("treats a null create acknowledgement as unconfirmed over MCP", async () => {
+  const rest = new RestClient({
+    baseUrl: "https://wanderlog.test",
+    wsBaseUrl: "wss://wanderlog.test",
+    cookieHeader: "connect.sid=test",
+    userAgent: "test",
+  });
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ data: [{ id: 1, name: "Taipei" }] }))
+    .mockResolvedValueOnce(Response.json(null));
+  vi.stubGlobal("fetch", fetch);
+  const server = buildServer({ rest, authenticated: true } as AppContext);
+  const client = new Client({ name: "create-trip-contract", version: "1" });
+  try {
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(b);
+    await client.connect(a);
+    const result = await client.callTool({
+      name: "wanderlog_create_trip",
+      arguments: { destination: "Taipei", start_date: "2027-01-01", end_date: "2027-01-02" },
+    });
+    expect(result).toMatchObject({
+      isError: true,
+      content: [{ type: "text", text: expect.stringContaining("Check your trip list") }],
+    });
+    expect(fetch.mock.calls.map(([, init]) => init.method)).toEqual(["GET", "POST"]);
+  } finally {
+    await client.close();
+    await server.close();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  new WanderlogNetworkError("Interrupted"),
+  new WanderlogError("Upstream unavailable", "upstream_error"),
+  new WanderlogError("Unreadable response", "parse_error"),
+  new WanderlogError("Unexpected status", "unexpected_status"),
+])("checks the trip list after an ambiguous create POST ($code)", async (error) => {
+  const post = vi.fn().mockRejectedValue(error);
+  const geoAutocomplete = vi.fn().mockResolvedValue([{ id: 1, name: "Taipei" }]);
+  const ctx = { rest: { geoAutocomplete, createTrip: post } } as unknown as AppContext;
+  const args = { destination: "Taipei", start_date: "2027-01-01", end_date: "2027-01-02" };
+  const result = await createTrip(ctx, args);
+  expect(result.isError).toBe(true);
+  expect(result.content[0]!.text).toContain("wanderlog_list_trips before retrying");
+  expect(post).toHaveBeenCalledTimes(1);
+
+  geoAutocomplete.mockRejectedValueOnce(error);
+  const preflight = await createTrip(ctx, args);
+  expect(preflight.content[0]!.text).toBe(error.toUserMessage());
+  expect(post).toHaveBeenCalledTimes(1);
+
+  const authError = new WanderlogAuthError();
+  post.mockRejectedValueOnce(authError);
+  const denied = await createTrip(ctx, args);
+  expect(denied.content[0]!.text).toBe(authError.toUserMessage());
+  expect(post).toHaveBeenCalledTimes(2);
+});
 
 const packing: ChecklistBlock = {
   id: 1,
