@@ -12,20 +12,42 @@ import { isPlaceBlock } from "../../src/types.ts";
 import { withPrivateTrip } from "./helpers/disposable.ts";
 
 const SAMPLE_COUNT = 20;
+const SLOW_SUBSCRIPTION_SAMPLE_COUNT = 3;
 const SAMPLING_DEADLINE_MS = 140_000;
 const READ_TIMEOUT_MS = 15_000;
 
-type Sample = { milliseconds: number; restTripReads: number; subscriptions: number; bytes: number };
+type Phase = { startMs: number; durationMs?: number };
+type Phases = { rest: Phase[]; subscriptions: Phase[] };
+type Sample = Phases & { milliseconds: number; bytes: number };
 
-function summarize(samples: Sample[]) {
-  const times = samples.map(({ milliseconds }) => milliseconds).sort((a, b) => a - b);
+function percentiles(times: number[]) {
+  if (!times.length) return null;
+  times.sort((a, b) => a - b);
   return {
-    samples: times.length,
     p50Ms: Math.round(times[Math.ceil(times.length * 0.5) - 1]!),
     p95Ms: Math.round(times[Math.ceil(times.length * 0.95) - 1]!),
-    restTripReads: samples.reduce((sum, read) => sum + read.restTripReads, 0),
-    subscribeCalls: samples.reduce((sum, read) => sum + read.subscriptions, 0),
-    restFallbacks: samples.filter(({ restTripReads }) => restTripReads > 1).length,
+  };
+}
+
+function summarizePhase(attempts: Phase[]) {
+  const durations = attempts.flatMap(({ durationMs }) =>
+    durationMs === undefined ? [] : [durationMs],
+  );
+  return {
+    started: attempts.length,
+    settledBeforeResponse: durations.length,
+    startOffset: percentiles(attempts.map(({ startMs }) => startMs)),
+    duration: percentiles(durations),
+  };
+}
+
+function summarize(samples: Sample[]) {
+  return {
+    samples: samples.length,
+    elapsed: percentiles(samples.map(({ milliseconds }) => milliseconds)),
+    restPrecheck: summarizePhase(samples.flatMap(({ rest }) => rest.slice(0, 1))),
+    websocketSubscribe: summarizePhase(samples.flatMap(({ subscriptions }) => subscriptions)),
+    restFallback: summarizePhase(samples.flatMap(({ rest }) => rest.slice(1))),
     textBytes: [...new Set(samples.map(({ bytes }) => bytes))],
   };
 }
@@ -76,6 +98,7 @@ it.runIf(process.env.WANDERLOG_RUN_LARGE_TRIP_BENCHMARK === "1")(
       const cold: Sample[] = [];
       const warm: Sample[] = [];
       const reconnect: Sample[] = [];
+      const slowSubscription: Sample[] = [];
       let detailedBytes = 0;
       stage = "private disposable trip setup";
       await withPrivateTrip(
@@ -117,26 +140,59 @@ it.runIf(process.env.WANDERLOG_RUN_LARGE_TRIP_BENCHMARK === "1")(
             savedDays.flatMap(({ blocks }) => blocks.filter(({ type }) => type === "note")),
           ).toHaveLength(14);
 
-          // The REST method is shared by both the pre-check and fallback.
-          const restRead = vi.spyOn(ctx.rest, "getTripWithResources");
-          const subscribe = vi.spyOn(ShareDBClient.prototype, "subscribe");
+          let active: (Phases & { start: number }) | undefined;
+          let subscriptionGate: { release: Promise<void>; snapshotReady: boolean } | undefined;
+          async function timePhase<T>(phases: Phase[] | undefined, request: () => Promise<T>) {
+            if (!active || !phases) return request();
+            const start = performance.now();
+            const phase: Phase = { startMs: start - active.start };
+            phases.push(phase);
+            try {
+              return await request();
+            } finally {
+              phase.durationMs = performance.now() - start;
+            }
+          }
+
+          // Reads run sequentially on one fixture. Both the pre-check and fallback call this method.
+          const originalRestRead = ctx.rest.getTripWithResources.bind(ctx.rest);
+          const restRead = vi
+            .spyOn(ctx.rest, "getTripWithResources")
+            .mockImplementation((key) => timePhase(active?.rest, () => originalRestRead(key)));
+          const originalSubscribe = ShareDBClient.prototype.subscribe;
+          const subscribe = vi
+            .spyOn(ShareDBClient.prototype, "subscribe")
+            .mockImplementation(async function (this: ShareDBClient) {
+              const gate = subscriptionGate;
+              const snapshot = await timePhase(active?.subscriptions, () =>
+                originalSubscribe.call(this),
+              );
+              if (gate) {
+                gate.snapshotReady = true;
+                await gate.release;
+              }
+              return snapshot;
+            });
           const readArgs = { trip_key: key };
           async function measure(): Promise<Sample> {
-            const restBefore = restRead.mock.calls.length;
-            const subscribeBefore = subscribe.mock.calls.length;
-            const start = performance.now();
-            const result = await mcp.callTool({ name: "wanderlog_get_trip", arguments: readArgs });
-            const milliseconds = performance.now() - start;
-            const content = Array.isArray(result.content) ? result.content[0] : undefined;
-            if (result.isError || content?.type !== "text" || !content.text.includes(name)) {
-              throw new Error("Missing successful itinerary read.");
+            const timing = { start: performance.now(), rest: [], subscriptions: [] };
+            active = timing;
+            try {
+              const result = await mcp.callTool({
+                name: "wanderlog_get_trip",
+                arguments: readArgs,
+              });
+              const milliseconds = performance.now() - timing.start;
+              const content = Array.isArray(result.content) ? result.content[0] : undefined;
+              if (result.isError || content?.type !== "text" || !content.text.includes(name)) {
+                throw new Error("Missing successful itinerary read.");
+              }
+              // A background subscription can still settle after MCP returns.
+              const { rest, subscriptions } = structuredClone(timing);
+              return { milliseconds, rest, subscriptions, bytes: Buffer.byteLength(content.text) };
+            } finally {
+              active = undefined;
             }
-            return {
-              milliseconds,
-              restTripReads: restRead.mock.calls.length - restBefore,
-              subscriptions: subscribe.mock.calls.length - subscribeBefore,
-              bytes: Buffer.byteLength(content.text),
-            };
           }
 
           const originalFetch = globalThis.fetch;
@@ -163,8 +219,8 @@ it.runIf(process.env.WANDERLOG_RUN_LARGE_TRIP_BENCHMARK === "1")(
 
               stage = "warm read";
               const warmRead = await measure();
-              expect(warmRead.restTripReads).toBe(0);
-              expect(warmRead.subscriptions).toBe(0);
+              expect(warmRead.rest).toHaveLength(0);
+              expect(warmRead.subscriptions).toHaveLength(0);
               warm.push(warmRead);
 
               stage = "read after an abnormal socket close";
@@ -190,6 +246,35 @@ it.runIf(process.env.WANDERLOG_RUN_LARGE_TRIP_BENCHMARK === "1")(
               throw new Error("Missing successful detailed read.");
             }
             detailedBytes = Buffer.byteLength(content.text);
+
+            for (let iteration = 0; iteration < SLOW_SUBSCRIPTION_SAMPLE_COUNT; iteration++) {
+              if (performance.now() >= samplingDeadline) {
+                stage = "private disposable trip cleanup after the sampling deadline";
+                return;
+              }
+              stage = "read with delayed delivery of the subscription snapshot";
+              ctx.tripCache.invalidate(key);
+              // Hold delivery to the cache so the reader crosses its fallback threshold.
+              let releaseSnapshot!: () => void;
+              const release = new Promise<void>((resolve) => {
+                releaseSnapshot = resolve;
+              });
+              const gate = { release, snapshotReady: false };
+              subscriptionGate = gate;
+              try {
+                const sample = await measure();
+                expect(sample.rest).toHaveLength(2);
+                expect(sample.subscriptions).toHaveLength(1);
+                expect(gate.snapshotReady).toBe(true);
+                expect(ctx.tripCache.peekSubscribed(key)).toBeUndefined();
+                slowSubscription.push(sample);
+              } finally {
+                subscriptionGate = undefined;
+                releaseSnapshot();
+              }
+              const fresh = await ctx.tripCache.getEntry(key);
+              expect(isDeepStrictEqual(fresh.snapshot.itinerary, saved.itinerary)).toBe(true);
+            }
           } finally {
             vi.unstubAllGlobals();
             subscribe.mockRestore();
@@ -200,16 +285,22 @@ it.runIf(process.env.WANDERLOG_RUN_LARGE_TRIP_BENCHMARK === "1")(
         "2095-12-14",
       );
 
-      if ([cold, warm, reconnect].some((samples) => samples.length !== SAMPLE_COUNT)) {
+      if (
+        [cold, warm, reconnect].some((samples) => samples.length !== SAMPLE_COUNT) ||
+        slowSubscription.length !== SLOW_SUBSCRIPTION_SAMPLE_COUNT
+      ) {
         stage = "sampling deadline with incomplete samples and verified cleanup";
         throw new Error("Incomplete measurement.");
       }
-      console.info({
-        cold: summarize(cold),
-        warm: summarize(warm),
-        reconnect: summarize(reconnect),
-        detailedBytes,
-      });
+      console.info(
+        JSON.stringify({
+          cold: summarize(cold),
+          warm: summarize(warm),
+          reconnect: summarize(reconnect),
+          slowSubscription: summarize(slowSubscription),
+          detailedBytes,
+        }),
+      );
     } catch {
       throw new Error(`Large-trip read benchmark failed during ${stage}.`);
     } finally {
