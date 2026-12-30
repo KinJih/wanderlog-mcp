@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Warn callers to read the trip before retrying when a pending WebSocket write loses its acknowledgement through a timeout or disconnect. Optimization apply reports a closed socket before sending and an upstream rejection separately in the optional `write_outcome` field.
+
 - Share a pending REST fallback across concurrent itinerary reads of the same trip to avoid duplicate requests during a slow subscription.
 - Mark trip listing and itinerary reads as read-only in MCP tool metadata.
 

@@ -153,15 +153,21 @@ export async function applyItineraryOptimization(
         true,
       );
     }
-    if (rejected)
+    if (rejected) {
+      const code = error instanceof WanderlogError ? error.code : undefined;
+      let writeOutcome: "not_sent" | "rejected" | undefined;
+      if (code === "ws_not_open") writeOutcome = "not_sent";
+      if (code === "ws_op_rejected" || code === "rate_limited") writeOutcome = "rejected";
       return response(
         {
           status: "rejected",
           ...backup,
           message: "Wanderlog rejected the update. Read the trip and preview again.",
+          write_outcome: writeOutcome,
         },
         true,
       );
+    }
     if (stale || (error instanceof WanderlogError && error.code === "validation")) {
       return response(
         {

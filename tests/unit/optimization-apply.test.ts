@@ -125,15 +125,42 @@ describe("optimization approval and write safety", () => {
     expect(submit).toHaveBeenCalledOnce();
   });
 
-  it("does not retry after a confirmed rate limit", async () => {
-    const { apply, submit } = await propose();
-    submit.mockRejectedValueOnce(new WanderlogError("Rate limit", "rate_limited"));
+  it.each([
+    ["ws_not_open", "not_sent"],
+    ["ws_op_rejected", "rejected"],
+    ["rate_limited", "rejected"],
+  ])(
+    "reports %s as %s while preserving the legacy rejection response",
+    async (code, writeOutcome) => {
+      const { apply, submit } = await propose();
+      submit.mockRejectedValueOnce(new WanderlogError("Private transport details", code));
+      expect(await apply()).toEqual({
+        isError: true,
+        body: {
+          status: "rejected",
+          backup_id: backupId,
+          message: "Wanderlog rejected the update. Read the trip and preview again.",
+          write_outcome: writeOutcome,
+        },
+      });
+      expect(await apply()).toMatchObject({ isError: true, body: { status: "stale" } });
+      expect(submit).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("preserves an unverified result if the verification subscription cannot send", async () => {
+    const { apply, entry, cache, submit } = await propose();
+    cache.getEntry
+      .mockResolvedValueOnce(entry)
+      .mockRejectedValueOnce(new WanderlogError("Cannot send subscription frame", "ws_not_open"));
+
     expect(await apply()).toEqual({
       isError: true,
       body: {
-        status: "rejected",
+        status: "unverified",
         backup_id: backupId,
-        message: "Wanderlog rejected the update. Read the trip and preview again.",
+        message:
+          "Wanderlog may have saved the changes. Read the trip before retrying or restoring the backup.",
       },
     });
     expect(submit).toHaveBeenCalledOnce();
@@ -238,20 +265,23 @@ describe("optimization approval and write safety", () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
-  it("reports an ambiguous transport failure as unverified and consumes the token", async () => {
-    const { apply, submit, cache } = await propose();
-    submit.mockRejectedValueOnce(new WanderlogError("Sensitive debug data", "submit_timeout"));
-    expect(await apply()).toEqual({
-      isError: true,
-      body: {
-        status: "unverified",
-        backup_id: backupId,
-        message:
-          "Wanderlog may have saved the changes. Read the trip before retrying or restoring the backup.",
-      },
-    });
-    expect(cache.invalidate).toHaveBeenCalledOnce();
-    expect(await apply()).toMatchObject({ isError: true, body: { status: "stale" } });
-    expect(submit).toHaveBeenCalledOnce();
-  });
+  it.each(["submit_timeout", "ws_rejected"])(
+    "reports ambiguous %s as unverified and consumes the token",
+    async (code) => {
+      const { apply, submit, cache } = await propose();
+      submit.mockRejectedValueOnce(new WanderlogError("Sensitive debug data", code));
+      expect(await apply()).toEqual({
+        isError: true,
+        body: {
+          status: "unverified",
+          backup_id: backupId,
+          message:
+            "Wanderlog may have saved the changes. Read the trip before retrying or restoring the backup.",
+        },
+      });
+      expect(cache.invalidate).toHaveBeenCalledOnce();
+      expect(await apply()).toMatchObject({ isError: true, body: { status: "stale" } });
+      expect(submit).toHaveBeenCalledOnce();
+    },
+  );
 });
