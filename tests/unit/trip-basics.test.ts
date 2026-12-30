@@ -17,8 +17,43 @@ import { getTravelTimes } from "../../src/tools/get-travel-times.ts";
 import { listMembers } from "../../src/tools/list-members.ts";
 import { reorderPlaces } from "../../src/tools/reorder-places.ts";
 import { setTravelMode } from "../../src/tools/set-travel-mode.ts";
+import { RestClient } from "../../src/transport/rest.ts";
 import type { ChecklistBlock, PlaceBlock } from "../../src/types.ts";
 import { bookingTrip, mockBookingContext, place } from "./helpers/booking-fixtures.ts";
+
+it("treats a null create acknowledgement as unconfirmed over MCP", async () => {
+  const rest = new RestClient({
+    baseUrl: "https://wanderlog.test",
+    wsBaseUrl: "wss://wanderlog.test",
+    cookieHeader: "connect.sid=test",
+    userAgent: "test",
+  });
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ data: [{ id: 1, name: "Taipei" }] }))
+    .mockResolvedValueOnce(Response.json(null));
+  vi.stubGlobal("fetch", fetch);
+  const server = buildServer({ rest, authenticated: true } as AppContext);
+  const client = new Client({ name: "create-trip-contract", version: "1" });
+  try {
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(b);
+    await client.connect(a);
+    const result = await client.callTool({
+      name: "wanderlog_create_trip",
+      arguments: { destination: "Taipei", start_date: "2027-01-01", end_date: "2027-01-02" },
+    });
+    expect(result).toMatchObject({
+      isError: true,
+      content: [{ type: "text", text: expect.stringContaining("Check your trip list") }],
+    });
+    expect(fetch.mock.calls.map(([, init]) => init.method)).toEqual(["GET", "POST"]);
+  } finally {
+    await client.close();
+    await server.close();
+    vi.unstubAllGlobals();
+  }
+});
 
 it.each([
   new WanderlogNetworkError("Interrupted"),

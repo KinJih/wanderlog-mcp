@@ -380,7 +380,7 @@ export class RestClient {
       },
     });
     if (
-      env.success !== true ||
+      env?.success !== true ||
       typeof env.data?.key !== "string" ||
       !/^[a-zA-Z0-9_-]+$/.test(env.data.key) ||
       !Number.isSafeInteger(env.data.id)
