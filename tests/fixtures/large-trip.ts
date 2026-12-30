@@ -1,4 +1,4 @@
-import type { PlaceBlock, Section, TripPlan } from "../../src/types.ts";
+import { type PlaceBlock, type Section, type TripPlan, isPlaceBlock } from "../../src/types.ts";
 
 /**
  * Synthetic large-trip fixture approximating the real Japan trip used as
@@ -130,6 +130,33 @@ export function buildLargeTrip(placeCount = 134, dayCount = 14): TripPlan {
     contributors: [{ id: 1, username: "tester" }],
     itinerary: { sections },
   };
+}
+
+export function buildMultilingualLargeTrip() {
+  const trip = buildLargeTrip(360, 30);
+  trip.title = "臺灣與日本旅行・周遊の旅";
+  const days = trip.itinerary.sections
+    .filter(({ mode }) => mode === "dayPlan")
+    .map((section, index) => {
+      const day = index + 1;
+      const paragraphs = [
+        `第 ${day} 天行程筆記・旅の記録`,
+        "早上搭車前先確認預約，再沿著河岸步行。午後は美術館と庭園をゆっくり巡る。".repeat(24),
+        `第 ${day} 天完整備註結尾・旅程の終わり`,
+      ] as const;
+      const places = section.blocks.filter(isPlaceBlock).map((block) => {
+        block.place.name = `景點 ${block.id}・観光地`;
+        block.place.formatted_address = `臺北市中山區 ${block.id} 號・京都市東山区`;
+        return block.place.name;
+      });
+      section.blocks.push({
+        id: 10_000 + day,
+        type: "note",
+        text: { ops: [{ insert: `${paragraphs.join("\n")}\n` }] },
+      });
+      return { day, places, paragraphs };
+    });
+  return { trip, days };
 }
 
 function makePlaceBlock(
