@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Mark place moves and reorders as non-idempotent because ordinal references can select another visit on retry.
+- Record optimization undo history only after REST and a fresh subscription confirm the result. Explain when the socket closed before submission.
+- Keep private request paths, response excerpts and upstream error messages out of REST and ShareDB diagnostics.
+
 - Advise callers to check the trip list when Wanderlog cannot confirm a create request. Advise callers to read the trip when a WebSocket error cannot be attributed to the pending operation or a confirmed write cannot be applied to the local snapshot.
 - Warn callers to read the trip before retrying when a pending WebSocket write loses its acknowledgement through a timeout or disconnect. Optimization apply reports a closed socket before sending and an upstream rejection separately in the optional `write_outcome` field.
 

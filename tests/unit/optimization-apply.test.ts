@@ -16,11 +16,13 @@ vi.mock(import("../../src/tools/trip-backup.ts"), async (original) => ({
   saveBackup: vi.fn(async () => ({ backup_id: backupId, path: "test-backup", sections: 1 })),
 }));
 
+let nextTripId = 10000;
 async function propose() {
   const trip = bookingTrip({
     type: "normal",
     blocks: [{ id: 100, type: "place", place: place("Park") }],
   });
+  trip.id = nextTripId++;
   Object.assign(trip.itinerary.sections[0]!, { mode: "dayPlan", date: "2025-11-13" });
   const { ctx, entry, client, cache, submit } = mockBookingContext(trip);
   const getTrip = vi.fn(async () => structuredClone(entry.snapshot));
@@ -68,7 +70,12 @@ async function propose() {
       },
     };
   }
-  return { apply, ctx, client, entry, cache, submit, getTrip, getUser };
+  async function history() {
+    const result = await call("wanderlog_list_operations", { trip_key: trip.key });
+    expect(result.isError).toBeUndefined();
+    return (result.body as { operations: unknown[] }).operations;
+  }
+  return { history, apply, ctx, client, entry, cache, submit, getTrip, getUser };
 }
 
 describe("optimization approval and write safety", () => {
@@ -78,7 +85,7 @@ describe("optimization approval and write safety", () => {
   });
 
   it("reports applied only after verifying the saved write via REST and a fresh subscription", async () => {
-    const { apply, entry, cache, submit, getTrip } = await propose();
+    const { history, apply, entry, cache, submit, getTrip } = await propose();
     cache.getEntry.mockResolvedValueOnce(entry).mockImplementationOnce(async () => ({
       ...entry,
       snapshot: structuredClone(entry.snapshot),
@@ -92,6 +99,7 @@ describe("optimization approval and write safety", () => {
     expect(cache.invalidate).toHaveBeenCalledWith(entry.snapshot.key, entry.client);
     expect(cache.getEntry).toHaveBeenCalledTimes(2); // apply and verification
     expect(submit).toHaveBeenCalledOnce();
+    expect(await history()).toHaveLength(1);
     expect(await apply()).toMatchObject({ isError: true, body: { status: "stale" } });
     expect(submit).toHaveBeenCalledOnce();
   });
@@ -110,7 +118,7 @@ describe("optimization approval and write safety", () => {
   });
 
   it("invalidates the acknowledged local result if REST verification fails", async () => {
-    const { apply, entry, cache, submit, getTrip } = await propose();
+    const { history, apply, entry, cache, submit, getTrip } = await propose();
     getTrip
       .mockResolvedValueOnce(structuredClone(entry.snapshot))
       .mockRejectedValueOnce(new Error("private endpoint and credentials"));
@@ -120,9 +128,21 @@ describe("optimization approval and write safety", () => {
       body: { status: "unverified", backup_id: backupId },
     });
     expect(JSON.stringify(result)).not.toContain("private endpoint");
+    expect(await history()).toEqual([]);
     expect(cache.invalidate).toHaveBeenCalledWith(entry.snapshot.key, entry.client);
     expect(await apply()).toMatchObject({ isError: true, body: { status: "stale" } });
     expect(submit).toHaveBeenCalledOnce();
+  });
+
+  it("does not record undo when the new subscription disagrees", async () => {
+    const { history, apply, entry, cache } = await propose();
+    const staleSnapshot = structuredClone(entry.snapshot);
+    cache.getEntry.mockResolvedValueOnce(entry).mockImplementationOnce(async () => ({
+      ...entry,
+      snapshot: staleSnapshot,
+    }));
+    expect(await apply()).toMatchObject({ isError: true, body: { status: "unverified" } });
+    expect(await history()).toEqual([]);
   });
 
   it.each([
@@ -139,7 +159,10 @@ describe("optimization approval and write safety", () => {
         body: {
           status: "rejected",
           backup_id: backupId,
-          message: "Wanderlog rejected the update. Read the trip and preview again.",
+          message:
+            writeOutcome === "not_sent"
+              ? "The WebSocket closed before sending the update. Read the trip and preview again."
+              : "Wanderlog rejected the update. Read the trip and preview again.",
           write_outcome: writeOutcome,
         },
       });

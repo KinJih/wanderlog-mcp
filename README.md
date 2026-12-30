@@ -301,6 +301,10 @@ An already sorted day requires no write.
 lists only. Both operations move the original object intact; they do not rebuild or truncate
 metadata. Position 1 selects the first place/list, and the current count selects the last.
 
+If a move or reorder is not confirmed, read the trip before retrying. Both
+`wanderlog_move_place` and `wanderlog_reorder_places` resolve references on each call.
+After moving the second Starbucks, for example, the same reference may select a different visit.
+
 ## Prerequisites
 
 - **Node.js 22 or newer**
@@ -469,7 +473,7 @@ After authentication and input validation, apply returns a JSON object in the MC
 | `rejected`         | The submit path confirmed the operation did not apply.                 | Re-read the trip and review a new proposal.            |
 | `unverified`       | The operation may have been saved.                                     | Read the trip before a new preview, retry, or restore. |
 
-Only `applied` indicates success. When available, a `rejected` result includes `write_outcome`: `not_sent` means the WebSocket closed before sending, and `rejected` means Wanderlog rejected the submission. In either case, read the trip and request a new proposal and approval. An unverified result may include a `concurrent_backup_id` for a separately saved concurrent snapshot. A verified apply can be reviewed with `wanderlog_list_operations` and undone with `wanderlog_undo_operation` when the itinerary permits it.
+Only `applied` indicates success. When available, a `rejected` result includes `write_outcome`: `not_sent` means the WebSocket closed before sending, and `rejected` means Wanderlog rejected the submission. In either case, read the trip and request a new proposal and approval. An unverified result may include a `concurrent_backup_id` for a separately saved concurrent snapshot. Only a verified apply can be reviewed with `wanderlog_list_operations` and undone with `wanderlog_undo_operation` when the itinerary permits it.
 
 ### WebSocket timeout
 

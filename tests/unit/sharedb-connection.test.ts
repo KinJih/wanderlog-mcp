@@ -151,7 +151,7 @@ describe("ShareDBClient connection lifecycle", () => {
     ],
     [
       { a: "hs", error: { message: "Handshake rejected" } },
-      { code: "ws_error", message: "Handshake rejected" },
+      { code: "ws_error", message: "Wanderlog returned a WebSocket error." },
     ],
   ])("surfaces a rejection frame sent in place of the handshake ack", async (frame, error) => {
     const client = new ShareDBClient(config, "tripA");
@@ -642,9 +642,9 @@ describe("writes and remote ops through the live trip cache", () => {
   it.each([
     ["timeout", "Submit op timeout"],
     ["disconnect", "WebSocket closed"],
-    ["unattributed error", "Connection error"],
-    ["unattributed rejection", "Wanderlog rejected the request (4002): Connection rejected"],
-    ["rejection", "Operation rejected"],
+    ["unattributed error", "Wanderlog returned a WebSocket error."],
+    ["unattributed rejection", "Wanderlog returned a WebSocket error (4002)."],
+    ["rejection", "Wanderlog rejected the operation."],
     ["closed before sending", "WebSocket is not open — cannot send frame"],
   ])("reports an add_note %s without retrying the write", async (failure, message) => {
     const { socket } = await loadTrip(buildLargeTrip(4, 2));
@@ -656,10 +656,12 @@ describe("writes and remote ops through the live trip cache", () => {
 
     if (failure === "timeout") await vi.advanceTimersByTimeAsync(WS_TIMEOUT_MS);
     if (failure === "disconnect") socket.terminate();
-    if (failure === "rejection") socket.receive({ seq: writes[0]!.seq, error: message });
-    if (failure === "unattributed error") socket.receive({ error: message });
+    if (failure === "rejection")
+      socket.receive({ seq: writes[0]!.seq, error: "connect.sid=synthetic-private" });
+    if (failure === "unattributed error")
+      socket.receive({ error: { message: "private@example.test" } });
     if (failure === "unattributed rejection")
-      socket.receive({ code: 4002, message: "Connection rejected" });
+      socket.receive({ code: 4002, message: "private-trip-key" });
 
     const text =
       failure === "rejection" || failure === "closed before sending"

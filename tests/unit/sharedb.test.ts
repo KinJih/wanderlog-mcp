@@ -235,7 +235,7 @@ describe("ShareDBClient connect failures against a local server", () => {
 
     await expect(client.connect()).rejects.toMatchObject({
       code: "ws_error",
-      message: "Handshake rejected",
+      message: "Wanderlog returned a WebSocket error.",
     });
     client.close();
   });

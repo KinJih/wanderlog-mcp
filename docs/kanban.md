@@ -160,6 +160,9 @@
 
 ## 🚧 v1.0.0 穩定版
 
+- [x] 發布前修補。移動與排序景點標記為非冪等，補測重播時序數指向另一景點。最佳化通過 REST 及重新訂閱驗證才登錄復原紀錄，送出前斷線與上游拒絕分別提示。REST 及 ShareDB 錯誤不帶出原始回應片段。
+- [x] 本機封裝複驗。在空目錄安裝本機 tarball，透過 npm 安裝的 stdio 入口在 Node 22、24、26 核對預設 81 項及開啟最佳化後 83 項工具與 v0.9.0 輸入契約。本批只用合成資料及模擬認證，未連線至 Wanderlog。
+
 ### ✅ 第一批盤點與驗證（基準 471cb89）
 
 - [x] GitHub 已發布 [v0.9.0](https://github.com/KinJih/wanderlog-mcp/releases/tag/v0.9.0)。標籤和開工時的 main 均指向 471cb89，該提交的 [main CI](https://github.com/KinJih/wanderlog-mcp/actions/runs/52459258397) 在 Node.js 22、24、26 均通過。
