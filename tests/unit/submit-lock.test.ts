@@ -180,9 +180,11 @@ describe("submitOp per-trip mutation transaction", () => {
     expect(submitFailure.counts().invalidateCount).toBe(1);
 
     const applyFailure = makeFakeContext({ failApply: true });
-    await expect(submitOp(applyFailure.ctx, "tripA", increment)).rejects.toThrow(
-      "simulated apply failure",
-    );
+    await expect(submitOp(applyFailure.ctx, "tripA", increment)).rejects.toMatchObject({
+      code: "write_saved_unverified",
+      message: expect.stringContaining("saved the write"),
+      hint: expect.stringContaining("wanderlog_get_trip before retrying"),
+    });
     expect(applyFailure.counts().invalidateCount).toBe(1);
   });
 

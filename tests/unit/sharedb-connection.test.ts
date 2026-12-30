@@ -642,6 +642,8 @@ describe("writes and remote ops through the live trip cache", () => {
   it.each([
     ["timeout", "Submit op timeout"],
     ["disconnect", "WebSocket closed"],
+    ["unattributed error", "Connection error"],
+    ["unattributed rejection", "Wanderlog rejected the request (4002): Connection rejected"],
     ["rejection", "Operation rejected"],
     ["closed before sending", "WebSocket is not open — cannot send frame"],
   ])("reports an add_note %s without retrying the write", async (failure, message) => {
@@ -655,11 +657,14 @@ describe("writes and remote ops through the live trip cache", () => {
     if (failure === "timeout") await vi.advanceTimersByTimeAsync(WS_TIMEOUT_MS);
     if (failure === "disconnect") socket.terminate();
     if (failure === "rejection") socket.receive({ seq: writes[0]!.seq, error: message });
+    if (failure === "unattributed error") socket.receive({ error: message });
+    if (failure === "unattributed rejection")
+      socket.receive({ code: 4002, message: "Connection rejected" });
 
     const text =
-      failure === "timeout" || failure === "disconnect"
-        ? `${message}\n\nThe write may have been saved. Re-read the trip with wanderlog_get_trip before retrying.`
-        : message;
+      failure === "rejection" || failure === "closed before sending"
+        ? message
+        : `${message}\n\nThe write may have been saved. Re-read the trip with wanderlog_get_trip before retrying.`;
     await expect(writing).resolves.toEqual({
       isError: true,
       content: [{ type: "text", text }],

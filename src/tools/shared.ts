@@ -137,9 +137,9 @@ export async function submitOp<T>(
       ) {
         try {
           ctx.tripCache.applyLocalOp(tripKey, ops, client.version);
-        } catch (err) {
+        } catch {
           ctx.tripCache.invalidate(tripKey);
-          throw err;
+          throw savedWriteUnverified();
         }
         if (!_options?.prepareUndo)
           rememberOperation(ctx, before, entry.snapshot, client.version, ops);
@@ -156,17 +156,21 @@ export async function submitOp<T>(
         client = currentEntry.client;
       } catch {
         ctx.tripCache.invalidate(tripKey);
-        throw new WanderlogError(
-          "Wanderlog saved the write, but the updated trip could not be verified.",
-          "write_saved_unverified",
-          "Re-read the trip with wanderlog_get_trip before retrying to avoid a duplicate write.",
-        );
+        throw savedWriteUnverified();
       }
       if (_options?.refreshOnVersionChange) return entry.snapshot;
     }
 
     return mutate(entry, submit);
   });
+}
+
+function savedWriteUnverified(): WanderlogError {
+  return new WanderlogError(
+    "Wanderlog saved the write, but the updated trip could not be verified.",
+    "write_saved_unverified",
+    "Re-read the trip with wanderlog_get_trip before retrying to avoid a duplicate write.",
+  );
 }
 
 const CONFIRMED_NON_APPLICATION_CODES = new Set([

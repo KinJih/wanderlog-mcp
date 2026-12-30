@@ -62,6 +62,7 @@ export async function createTrip(
   ctx: AppContext,
   args: Args,
 ): Promise<{ content: Array<{ type: "text"; text: string }>; isError?: boolean }> {
+  let creationRequested = false;
   try {
     if (args.end_date < args.start_date) {
       throw new WanderlogValidationError(
@@ -79,6 +80,7 @@ export async function createTrip(
     }
 
     const top = geos[0]!;
+    creationRequested = true;
     const result = await ctx.rest.createTrip({
       geoIds: [top.id],
       startDate: args.start_date,
@@ -107,6 +109,21 @@ export async function createTrip(
     ].join("\n");
     return { content: [{ type: "text", text }] };
   } catch (err) {
+    if (
+      creationRequested &&
+      err instanceof WanderlogError &&
+      ["network", "upstream_error", "parse_error", "unexpected_status"].includes(err.code)
+    ) {
+      return {
+        content: [
+          {
+            type: "text",
+            text: "Trip creation was not confirmed. Check your trip list with wanderlog_list_trips before retrying to avoid a duplicate trip.",
+          },
+        ],
+        isError: true,
+      };
+    }
     const msg =
       err instanceof WanderlogError
         ? err.toUserMessage()
