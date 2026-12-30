@@ -911,6 +911,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Get the wanderlog.com URL for a trip",
       description: getTripUrlDescription,
       inputSchema: getTripUrlInputSchema,
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     requireAuth(ctx, async (args) => getTripUrl(ctx, args as Parameters<typeof getTripUrl>[1])),
   );
@@ -921,6 +922,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Get a trip's email-import address",
       description: getTripForwardingEmailDescription,
       inputSchema: getTripForwardingEmailInputSchema,
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     requireAuth(ctx, async (args) =>
       getTripForwardingEmail(ctx, args as Parameters<typeof getTripForwardingEmail>[1]),
@@ -933,6 +935,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Search places near a Wanderlog trip",
       description: searchPlacesDescription,
       inputSchema: searchPlacesInputSchema,
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     requireAuth(ctx, async (args) => searchPlaces(ctx, args as Parameters<typeof searchPlaces>[1])),
   );
@@ -943,6 +946,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Search Wanderlog travel guides",
       description: searchGuidesDescription,
       inputSchema: searchGuidesInputSchema,
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     requireAuth(ctx, async (args) => searchGuides(ctx, args as Parameters<typeof searchGuides>[1])),
   );
@@ -953,6 +957,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Read a Wanderlog travel guide",
       description: getGuideDescription,
       inputSchema: getGuideInputSchema,
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     requireAuth(ctx, async (args) => getGuide(ctx, args as Parameters<typeof getGuide>[1])),
   );
@@ -963,6 +968,8 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Search hotels for a destination",
       description: searchHotelsDescription,
       inputSchema: z.strictObject(searchHotelsInputSchema),
+      // Supplying currency can update the Wanderlog session preference.
+      annotations: { readOnlyHint: false, openWorldHint: true },
     },
     requireAuth(ctx, async (args) => searchHotels(ctx, args as Parameters<typeof searchHotels>[1])),
   );
@@ -973,6 +980,12 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "Create a Wanderlog trip",
       description: createTripDescription,
       inputSchema: z.strictObject(createTripInputSchema),
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
+      },
     },
     requireAuth(ctx, async (args) => createTrip(ctx, args as Parameters<typeof createTrip>[1])),
   );
@@ -1145,6 +1158,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "List budget expenses on a Wanderlog trip",
       description: listExpensesDescription,
       inputSchema: listExpensesInputSchema,
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     requireAuth(ctx, async (args) => listExpenses(ctx, args as Parameters<typeof listExpenses>[1])),
   );
@@ -1354,6 +1368,7 @@ export function buildServer(ctx: AppContext): McpServer {
       title: "List journal stops in a Wanderlog trip",
       description: listJournalDescription,
       inputSchema: listJournalInputSchema,
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     requireAuth(ctx, async (args) => listJournal(ctx, args as Parameters<typeof listJournal>[1])),
   );
