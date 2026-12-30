@@ -17,6 +17,8 @@ The agent calls the tools, interleaves places and notes for each day, adds hotel
 
 ## Changelog
 
+[v1.0.0](https://github.com/KinJih/wanderlog-mcp/releases/tag/v1.0.0) is the stable release for single-user local stdio. It preserves the 81 default and two optional v0.9.0 tool inputs. See the [release notes](https://github.com/KinJih/wanderlog-mcp/blob/v1.0.0/docs/release-notes-v1.0.0.md) for upgrade and write recovery guidance.
+
 For itinerary optimization and its compatibility limits, see the [v0.9.0 release notes](https://github.com/KinJih/wanderlog-mcp/blob/main/docs/release-notes-v0.9.0.md).
 
 See [CHANGELOG.md](CHANGELOG.md) for version history and [GitHub Releases](https://github.com/KinJih/wanderlog-mcp/releases) for published releases.
