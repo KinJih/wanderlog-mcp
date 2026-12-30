@@ -222,10 +222,10 @@ export class ShareDBClient extends EventEmitter {
         }
       });
 
-      ws.on("error", (err: Error) => {
+      ws.on("error", () => {
         clearTimeout(handshakeTimeout);
         if (isStale()) return;
-        fail(err);
+        fail(new WanderlogError("WebSocket connection failed.", "ws_error"));
       });
     });
   }
@@ -256,7 +256,9 @@ export class ShareDBClient extends EventEmitter {
     if (bare.a === undefined && typeof bare.code === "number") {
       const code = bare.code === 4001 ? "rate_limited" : "ws_rejected";
       const err = new WanderlogError(
-        `Wanderlog rejected the request (${bare.code}): ${bare.message ?? "unknown"}`,
+        code === "rate_limited"
+          ? "Wanderlog rejected the request (4001): Too many requests"
+          : `Wanderlog returned a WebSocket error (${bare.code}).`,
         code,
       );
       if (this.handshakeComplete) this.failAllPending(err);
@@ -265,8 +267,8 @@ export class ShareDBClient extends EventEmitter {
     }
 
     if (frame.error) {
-      const err = frame.error as string | { message?: string };
-      const errMsg = typeof err === "string" ? err : (err.message ?? "unknown");
+      // A server message can echo private data. Only report the known protocol state.
+      const errMsg = "Wanderlog returned a WebSocket error.";
 
       if (!this.handshakeComplete) {
         connectReject(new WanderlogError(errMsg, "ws_error"));
@@ -280,7 +282,7 @@ export class ShareDBClient extends EventEmitter {
         const pending = this.pendingOps.get(frame.seq)!;
         this.pendingOps.delete(frame.seq);
         clearTimeout(pending.timer);
-        pending.reject(new WanderlogError(errMsg, "ws_op_rejected"));
+        pending.reject(new WanderlogError("Wanderlog rejected the operation.", "ws_op_rejected"));
         return;
       }
 

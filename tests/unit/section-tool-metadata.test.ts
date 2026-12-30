@@ -3,14 +3,29 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AppContext } from "../../src/context.ts";
 import { buildServer } from "../../src/server.ts";
+import { bookingTrip, mockBookingContext, place } from "./helpers/booking-fixtures.ts";
 
 describe("custom-section MCP tool metadata", () => {
   let client: Client;
   let server: ReturnType<typeof buildServer>;
 
+  let entry: ReturnType<typeof mockBookingContext>["entry"];
   beforeEach(async () => {
+    const trip = bookingTrip(
+      {
+        type: "normal",
+        blocks: [1, 2, 3].map((id) => ({ id, type: "place", place: place("Starbucks") })),
+      },
+      { type: "normal", blocks: [] },
+    );
+    trip.itinerary.sections.forEach((section, i) =>
+      Object.assign(section, { mode: "dayPlan", date: "2025-11-" + (13 + i) }),
+    );
+    const mock = mockBookingContext(trip);
+    mock.ctx.authenticated = true;
+    entry = mock.entry;
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    server = buildServer({} as AppContext);
+    server = buildServer(mock.ctx);
     client = new Client({ name: "metadata-test", version: "1.0.0" });
     await server.connect(serverTransport);
     await client.connect(clientTransport);
@@ -20,6 +35,37 @@ describe("custom-section MCP tool metadata", () => {
     await client.close();
     await server.close();
   });
+
+  it.each([
+    [
+      "wanderlog_move_place",
+      { place_ref: "2nd Starbucks on day 1", target_day: "day 2" },
+      [[1, 3], [2]],
+      [[1], [2, 3]],
+    ],
+    [
+      "wanderlog_reorder_places",
+      { place_ref: "2nd Starbucks", day: "day 1", position: 1 },
+      [[2, 1, 3], []],
+      [[1, 2, 3], []],
+    ],
+  ] as const)(
+    "does not advertise safe replay when %s resolves an ordinal again",
+    async (name, args, first, second) => {
+      const tool = (await client.listTools()).tools.find((t) => t.name === name);
+      expect(tool?.annotations?.idempotentHint).toBe(false);
+      for (const expected of [first, second]) {
+        const result = await client.callTool({
+          name,
+          arguments: { trip_key: entry.snapshot.key, ...args },
+        });
+        expect(result.isError).toBeFalsy();
+        expect(entry.snapshot.itinerary.sections.map((s) => s.blocks.map((b) => b.id))).toEqual(
+          expected,
+        );
+      }
+    },
+  );
 
   it("publishes lifecycle tools with explicit mutation annotations", async () => {
     const response = await client.listTools();
@@ -52,22 +98,20 @@ describe("custom-section MCP tool metadata", () => {
       idempotentHint: true,
       openWorldHint: false,
     });
-    expect(byName.get("wanderlog_move_place")?.annotations).toMatchObject({
-      readOnlyHint: false,
-      destructiveHint: false,
-      idempotentHint: true,
-      openWorldHint: false,
-    });
+    for (const name of ["wanderlog_move_place", "wanderlog_reorder_places"]) {
+      expect(byName.get(name)?.annotations).toMatchObject({
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      });
+    }
     const moveSchema = byName.get("wanderlog_move_place")?.inputSchema;
     expect(moveSchema?.required).toEqual(["trip_key"]);
     expect(Object.keys(moveSchema?.properties ?? {})).toEqual(
       expect.arrayContaining(["place_ref", "place_refs", "target_section", "target_day"]),
     );
-    for (const name of [
-      "wanderlog_reorder_places",
-      "wanderlog_reorder_sections",
-      "wanderlog_sort_day",
-    ]) {
+    for (const name of ["wanderlog_reorder_sections", "wanderlog_sort_day"]) {
       expect(byName.get(name)?.annotations).toMatchObject({
         readOnlyHint: false,
         destructiveHint: false,

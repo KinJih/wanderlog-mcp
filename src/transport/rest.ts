@@ -52,39 +52,35 @@ export class RestClient {
     let response: Response;
     try {
       response = await fetch(url, init);
-    } catch (err) {
-      throw new WanderlogNetworkError(
-        `Request to ${method} ${path} failed: ${(err as Error).message}`,
-      );
+    } catch {
+      throw new WanderlogNetworkError(`Wanderlog ${method} request failed.`);
     }
 
     if (response.status === 401 || response.status === 403) {
       throw new WanderlogAuthError();
     }
     if (response.status === 404) {
-      throw new WanderlogNotFoundError("Resource", path);
+      throw new WanderlogNotFoundError("Resource");
     }
     if (response.status >= 500) {
       throw new WanderlogError(
-        `Wanderlog server error ${response.status} on ${path}`,
+        `Wanderlog server error ${response.status} on ${method}`,
         "upstream_error",
         "This is a Wanderlog server issue; try again in a moment.",
       );
     }
     if (!response.ok) {
       throw new WanderlogError(
-        `Unexpected response ${response.status} on ${method} ${path}`,
+        `Unexpected response ${response.status} on ${method}`,
         "unexpected_status",
       );
     }
 
     try {
       return (await response.json()) as T;
-    } catch (err) {
-      throw new WanderlogError(
-        `Failed to parse JSON from ${path}: ${(err as Error).message}`,
-        "parse_error",
-      );
+    } catch {
+      // JSON parser diagnostics can include excerpts of the private response.
+      throw new WanderlogError("Invalid JSON in Wanderlog response.", "parse_error");
     }
   }
 

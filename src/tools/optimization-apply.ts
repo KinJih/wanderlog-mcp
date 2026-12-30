@@ -9,6 +9,7 @@ import {
   staleOptimization,
   takeOptimizationApproval,
 } from "./optimization-approval.js";
+import { rememberOperation } from "./operations.js";
 import { planOptimizationOps } from "./optimization-ops.js";
 import { optimizeItineraryInputSchema, planItineraryOptimization } from "./optimize-itinerary.js";
 import { requireUserId, submitOp } from "./shared.js";
@@ -94,6 +95,7 @@ export async function applyItineraryOptimization(
       const saved = await submit(ops, {
         refreshOnVersionChange: true,
         retryOnRateLimit: false,
+        deferHistory: true,
         beforeAttempt() {
           assertCurrent();
           attempted = true;
@@ -132,6 +134,7 @@ export async function applyItineraryOptimization(
             "write_saved_unverified",
           );
         }
+        rememberOperation(ctx, before, saved, fresh.version, ops);
       } catch (error) {
         ctx.tripCache.invalidate(key, verificationClient);
         throw error;
@@ -162,7 +165,10 @@ export async function applyItineraryOptimization(
         {
           status: "rejected",
           ...backup,
-          message: "Wanderlog rejected the update. Read the trip and preview again.",
+          message:
+            writeOutcome === "not_sent"
+              ? "The WebSocket closed before sending the update. Read the trip and preview again."
+              : "Wanderlog rejected the update. Read the trip and preview again.",
           write_outcome: writeOutcome,
         },
         true,

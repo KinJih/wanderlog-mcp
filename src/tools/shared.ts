@@ -62,6 +62,8 @@ type RefreshSubmitOptions = {
   /** Revalidate external dependencies after each rate-limit delay. */
   beforeAttempt?: () => void;
   retryOnRateLimit?: false;
+  /** The caller records the operation only after an independent readback. */
+  deferHistory?: true;
   onVersionChange?: (snapshot: TripPlan) => Promise<void>;
 };
 type Submit = {
@@ -141,7 +143,7 @@ export async function submitOp<T>(
           ctx.tripCache.invalidate(tripKey);
           throw savedWriteUnverified();
         }
-        if (!_options?.prepareUndo)
+        if (!_options?.prepareUndo && !_options?.deferHistory)
           rememberOperation(ctx, before, entry.snapshot, client.version, ops);
         if (_options?.refreshOnVersionChange) return entry.snapshot;
         return;
