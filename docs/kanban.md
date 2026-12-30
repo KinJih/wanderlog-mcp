@@ -158,7 +158,9 @@
 - [x] 以 Cloud HTTP Secrets 重跑 REST、WebSocket、提案、核准套用、重播拒絕、備份、回復及清理。
 - [x] 更新 README、CHANGELOG 與 [Release Notes](release-notes-v0.9.0.md)。
 
-## 🚧 v1.0.0 穩定版
+## v1.0.0 穩定版
+
+- [x] 完成單人本機 stdio 發布準備。更新套件版本、鎖檔、README、CHANGELOG 與 [v1.0.0 發布說明](release-notes-v1.0.0.md)。
 
 - [x] 發布前修補。移動與排序景點標記為非冪等，補測重播時序數指向另一景點。最佳化通過 REST 及重新訂閱驗證才登錄復原紀錄，送出前斷線與上游拒絕分別提示。REST 及 ShareDB 錯誤不帶出原始回應片段。
 - [x] 本機封裝複驗。在空目錄安裝本機 tarball，透過 npm 安裝的 stdio 入口在 Node 22、24、26 核對預設 81 項及開啟最佳化後 83 項工具與 v0.9.0 輸入契約。本批只用合成資料及模擬認證，未連線至 Wanderlog。
