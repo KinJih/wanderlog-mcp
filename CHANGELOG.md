@@ -14,6 +14,7 @@ All notable changes to this project are documented here. The format follows
 - Share a pending REST fallback across concurrent itinerary reads of the same trip to avoid duplicate requests during a slow subscription.
 - Mark trip listing and itinerary reads as read-only in MCP tool metadata.
 - Mark seven additional read tools as read-only, identify trip creation as non-idempotent, and describe hotel search as able to change the session currency preference.
+- Add MCP annotations to the remaining tools and omit account identifiers from the stdio authentication log.
 
 ## [0.9.0]
 
