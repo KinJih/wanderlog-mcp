@@ -20,6 +20,16 @@ type Subscription = {
   retire: (replacement?: Promise<CacheEntry>) => void;
 };
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
 /**
  * Live trip cache. On first access, validates the trip exists via REST
  * (fast 404 path for bad keys), then subscribes via ShareDBPool for live
@@ -83,7 +93,7 @@ export class TripCache {
   ): Promise<TripPlan> {
     const readers = this.liveReaders.get(tripKey) ?? new Set<() => void>();
     this.liveReaders.set(tripKey, readers);
-    const { promise, resolve, reject } = Promise.withResolvers<TripPlan>();
+    const { promise, resolve, reject } = deferred<TripPlan>();
     const liveSnapshot = () => this.peekSubscribed(tripKey)?.snapshot;
     const onLive = () => {
       const snapshot = liveSnapshot();
@@ -169,7 +179,7 @@ export class TripCache {
 
     // A failed subscription may have left a fallback for its existing readers.
     this.restFallbacks.delete(tripKey);
-    const retired = Promise.withResolvers<{ replacement: Promise<CacheEntry> | undefined }>();
+    const retired = deferred<{ replacement: Promise<CacheEntry> | undefined }>();
     const attempt: Subscription = {
       promise: Promise.race([
         retired.promise,
