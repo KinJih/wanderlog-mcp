@@ -270,7 +270,7 @@ WebSocket 計時含握手，但排除人工延後交付的時間。三筆受控�
 | REST 本文耗時 12 秒，訂閱第 20 秒完成 | 17 秒，REST 快照 | 15 秒，REST 逾時 |
 | REST 本文耗時 12 秒，訂閱第 6 秒完成 | 17 秒，即時快照 | 6 秒，即時快照 |
 
-- [ ] 第二批 Dependabot #74 與 minimatch。先查自動更新 PR，再確認最小相容更新。
+- 第二批 Dependabot #74 與 minimatch 的修補及驗證見 [PR #59](https://github.com/KinJih/wanderlog-mcp/pull/59)。
 
 ## 每批交付
 
