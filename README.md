@@ -507,6 +507,7 @@ The server injects instructions into the MCP `initialize` response that tell the
 - The cookie is stored only in your MCP client config, never committed or logged
 - wanderlog-mcp runs entirely on your machine — there's no relay server
 - The startup auth probe validates your cookie without printing its value
+- For source builds, use `npm ci` to install the locked dependencies. The unreleased lockfile includes the development-only `minimatch` security update. See [Dependabot PR #59](https://github.com/KinJih/wanderlog-mcp/pull/59).
 - To revoke access: log out of wanderlog.com (invalidates all sessions), then re-capture
 
 ## Known limitations

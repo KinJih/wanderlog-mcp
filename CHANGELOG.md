@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Update the development-only `minimatch` lockfile entry from 11.0.12 to 11.0.31 and its transitive dependencies to address moderate advisories.
+
 ## [1.0.0]
 
 ### Fixed
