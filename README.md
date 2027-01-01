@@ -515,7 +515,7 @@ The server uses Wanderlog’s private web-client API, which may change without n
 
 When a trip has no Flights section, adding its first flight creates one with an `airplane` marker and color `#3d8ed8`. These values are unverified because every captured trip already had a Flights section. Adding a flight to an existing section preserves its appearance.
 
-On a cold `wanderlog_get_trip` read, the server starts live synchronization and switches to a REST read after five seconds if the live snapshot is still pending. Concurrent reads of the same trip share an in-flight REST fallback. The background subscription continues warming the cache. The five seconds cover the wait for live synchronization. REST latency adds to the total, and the WebSocket timeout is configured independently. [Upstream PR #93](https://github.com/shaikhspeare/wanderlog-mcp/pull/93)
+On a cold `wanderlog_get_trip` read, the server starts live synchronization and starts a shared REST fallback after five seconds if the live snapshot is still pending. The REST pre-check and shared fallback each have a ten-second deadline covering the response headers and body. Each cold reader can wait up to about fifteen seconds for a snapshot and can still receive live data if a shared fallback expires earlier. A live snapshot from the original or a replacement subscription can complete the read immediately. The background subscription has its own WebSocket timeout. Writes still require a live WebSocket snapshot.
 
 ## Contributing
 

@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Limit the REST pre-check and fallback to ten seconds for headers and body. Each cold reader has its own deadline and can return a live snapshot from the original or a replacement subscription.
+- Transfer reads and writes waiting for a live snapshot to the replacement subscription on refresh. Cache clear retires pending subscriptions and prevents retired connections from repopulating the cache.
+
 ## [1.0.0]
 
 ### Fixed
