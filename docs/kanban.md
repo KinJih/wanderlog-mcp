@@ -2,6 +2,11 @@
 
 以 v0.9.0 為基準。優先補齊 Wanderlog 免費版功能，維持現有工具與參數相容。暫緩官方 Pro 路線最佳化、需訂閱的匯出與其他無法驗證的付費功能。Google Maps 匯出列於官方 Pro 功能表，免費版是否有有限額度待驗。無自建 AI 服務計畫。
 
+## v1.0.1 依賴安全
+
+- [x] 第二批沿用 [Dependabot PR #59](https://github.com/KinJih/wanderlog-mcp/pull/59)。`minimatch` 由 11.0.12 升至 11.0.31，另更新兩個傳遞開發依賴。以目前 main 為基準掃描後，相關中度警示已消除。PR 待審查。
+- GitHub 在推送時列出 [Dependabot #74](https://github.com/KinJih/wanderlog-mcp/security/dependabot/74) 為預設分支的中度警示。整合帳號讀取警示詳情時收到 HTTP 403。
+
 ## ✅ v0.6.0 基本操作（PR #29、#30 已合併，已發布 v0.6.0）
 
 ### ✅ 第一批（真實 API 驗證完成）

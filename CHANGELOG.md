@@ -4,7 +4,11 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [Unreleased][Unreleased]
+
+### Security
+
+- Update the development-only `minimatch` lockfile entry from 11.0.12 to 11.0.31 and its transitive dependencies to address moderate advisories.
 
 ### Fixed
 
