@@ -139,8 +139,8 @@ export function resolvePlaceRef(
 }
 
 function resolveCandidates(trip: TripPlan, body: string, exact = false): PlaceRefMatch[] {
-  const find = (ref: string) =>
-    exact ? matchPlaceName(trip, ref, "exact") : findByLeftSide(trip, ref);
+  const find = (ref: string, scope = trip) =>
+    exact ? matchPlaceName(scope, ref, "exact") : findByLeftSide(scope, ref);
   const inList = splitInList(trip, body);
   if (inList) {
     const filtered = find(inList.left).filter((c) => c.section === inList.section);
@@ -150,7 +150,15 @@ function resolveCandidates(trip: TripPlan, body: string, exact = false): PlaceRe
     return find(body);
   }
   const compound = splitCompound(body);
-  return compound ? filterByContext(trip, find(compound.left), compound.right) : find(body);
+  if (!compound) return find(body);
+  const day = tryResolveDay(trip, compound.right);
+  if (!day) return [];
+  // Keep original section indices while restricting all matching tiers to the day.
+  const sections = trip.itinerary.sections.map((section) =>
+    section === day ? section : { ...section, blocks: [] },
+  );
+  const scoped = { ...trip, itinerary: { ...trip.itinerary, sections } };
+  return find(compound.left, scoped);
 }
 
 /**
@@ -247,7 +255,7 @@ function matchPlaceName(trip: TripPlan, ref: string, mode: "exact" | "substring"
     const section = sections[sectionIndex]!;
     for (let blockIndex = 0; blockIndex < section.blocks.length; blockIndex++) {
       const block = section.blocks[blockIndex]!;
-      if (!isPlaceBlock(block)) continue;
+      if (!block || !isPlaceBlock(block)) continue;
       const name = normalize(block.place.name ?? "");
       if (!name) continue;
       const hit = mode === "exact" ? name === ref : name.includes(ref);
@@ -266,21 +274,6 @@ function splitCompound(ref: string): { left: string; right: string } | null {
   const right = ref.slice(idx + 4).trim();
   if (!left || !right) return null;
   return { left, right };
-}
-
-function filterByContext(
-  trip: TripPlan,
-  candidates: PlaceRefMatch[],
-  context: string,
-): PlaceRefMatch[] {
-  if (candidates.length === 0) return candidates;
-
-  const contextSection = tryResolveDay(trip, context);
-  if (contextSection) {
-    return candidates.filter((c) => c.section === contextSection);
-  }
-
-  return [];
 }
 
 function tryResolveDay(trip: TripPlan, ref: string): Section | null {

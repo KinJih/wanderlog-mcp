@@ -17,7 +17,7 @@ vi.mock(import("../../src/tools/trip-backup.ts"), async (original) => ({
 }));
 
 let nextTripId = 10000;
-async function propose() {
+async function propose(bounds?: { earliest?: string; latest?: string }) {
   const trip = bookingTrip({
     type: "normal",
     blocks: [{ id: 100, type: "place", place: place("Park") }],
@@ -29,7 +29,11 @@ async function propose() {
   const getUser = vi.fn(async () => ({ id: ctx.userId }));
   Object.assign(ctx.rest, { getTrip, getUser });
   Object.assign(ctx.tripCache, { peekSubscribed: vi.fn(() => entry) });
-  const input = { trip_key: trip.key, days: [{ day: "day 1", start: "09:00", end: "21:00" }] };
+  const input = {
+    trip_key: trip.key,
+    days: [{ day: "day 1", start: "09:00", end: "21:00" }],
+    ...(bounds && { stops: [{ place: "Park", ...bounds }] }),
+  };
   ctx.authenticated = true;
   ctx.config = loadConfig({
     WANDERLOG_COOKIE: "s%3Afake",
@@ -83,6 +87,17 @@ describe("optimization approval and write safety", () => {
     vi.useRealTimers();
     vi.clearAllMocks();
   });
+
+  it.each([{ earliest: "08:30" }, { latest: "10:30" }])(
+    "binds approval to the exact window even when edits are unchanged (%j)",
+    async (change) => {
+      const bounds = { earliest: "08:00", latest: "11:00" };
+      const { apply, submit } = await propose(bounds);
+      const result = await apply({ stops: [{ place: "Park", ...bounds, ...change }] });
+      expect(result.body.status).toBe("stale");
+      expect(submit).not.toHaveBeenCalled();
+    },
+  );
 
   it("reports applied only after verifying the saved write via REST and a fresh subscription", async () => {
     const { history, apply, entry, cache, submit, getTrip } = await propose();

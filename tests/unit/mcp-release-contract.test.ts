@@ -57,7 +57,14 @@ function expectReleasedInputs(tools: Map<string, Tool>, enabled: boolean) {
         key === "description" && typeof value === "string" ? undefined : value,
       ),
     ) as unknown;
-    expect(validationSchema, name).toEqual(inputSchema);
+    const expected = structuredClone(inputSchema);
+    if (name === optimizationPreview || name === optimizationApply) {
+      // The only additions to the released inputs are optional local start bounds.
+      const stops = expected.properties!.stops as { items: { properties: object } };
+      const clock = { type: "string", pattern: "^(?:[01]\\d|2[0-3]):[0-5]\\d$" };
+      Object.assign(stops.items.properties, { earliest: clock, latest: clock });
+    }
+    expect(validationSchema, name).toEqual(expected);
   }
 }
 
