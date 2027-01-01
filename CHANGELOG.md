@@ -8,8 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- Limit trip REST requests to ten seconds for headers and body. A cold itinerary read can return a live snapshot while its shared REST fallback is pending.
-- Discard pending trip subscriptions on refresh or cache clear so a retired connection cannot repopulate the cache.
+- Limit the REST pre-check and fallback to ten seconds for headers and body. Each cold reader has its own deadline and can return a live snapshot from the original or a replacement subscription.
+- Transfer reads and writes waiting for a live snapshot to the replacement subscription on refresh. Cache clear retires pending subscriptions and prevents retired connections from repopulating the cache.
 
 ## [1.0.0]
 

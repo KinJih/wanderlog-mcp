@@ -1,7 +1,7 @@
 // Adapted from shaikhspeare/wanderlog-mcp PR #93 (8056607, MIT)
 import { applyOp, type Json0Op } from "../ot/apply.js";
 import { WanderlogError } from "../errors.js";
-import type { RestClient } from "../transport/rest.js";
+import { TRIP_REQUEST_TIMEOUT_MS, type RestClient } from "../transport/rest.js";
 import type { ShareDBClient, ShareDBPool } from "../transport/sharedb.js";
 import type { Geo, TripPlan } from "../types.js";
 
@@ -17,6 +17,7 @@ export type CacheEntry = {
 type Subscription = {
   promise: Promise<CacheEntry>;
   client?: ShareDBClient;
+  retire: (replacement?: Promise<CacheEntry>) => void;
 };
 
 /**
@@ -31,6 +32,7 @@ type Subscription = {
 export class TripCache {
   private readonly entries = new Map<string, CacheEntry>();
   private readonly subscribing = new Map<string, Subscription>();
+  private readonly liveReaders = new Map<string, Set<() => void>>();
   private readonly restFallbacks = new Map<string, Promise<TripPlan>>();
 
   constructor(
@@ -54,9 +56,13 @@ export class TripCache {
     const deadline = new Promise<undefined>((resolve) => {
       timer = setTimeout(() => resolve(undefined), timeoutMs);
     });
+    let reachedDeadline = false;
     try {
       const entry = await Promise.race([subscription, deadline]);
-      if (entry) return entry.snapshot;
+      if (entry?.client.isSubscribed && this.entries.get(tripKey) === entry) {
+        return entry.snapshot;
+      }
+      reachedDeadline = !entry;
     } catch (err) {
       // A shorter configured WebSocket timeout can beat the read deadline.
       if (
@@ -64,40 +70,75 @@ export class TripCache {
         (err.code !== "ws_timeout" && err.code !== "subscribe_timeout")
       )
         throw err;
-      return this.readRestFallback(tripKey);
     } finally {
       clearTimeout(timer);
     }
 
-    const fallback = this.readRestFallback(tripKey);
-    return new Promise<TripPlan>((resolve, reject) => {
-      // A live result can release readers without cancelling work shared with
-      // other readers or writes. Check the cache again when either side wins.
-      void subscription.then(
-        (entry) => {
-          if (this.entries.get(tripKey) === entry && entry.client.isSubscribed) {
-            resolve(entry.snapshot);
-          }
-        },
+    return this.readWithFallback(tripKey, reachedDeadline ? subscription : undefined);
+  }
+
+  private async readWithFallback(
+    tripKey: string,
+    subscription?: Promise<CacheEntry>,
+  ): Promise<TripPlan> {
+    const readers = this.liveReaders.get(tripKey) ?? new Set<() => void>();
+    this.liveReaders.set(tripKey, readers);
+    const { promise, resolve, reject } = Promise.withResolvers<TripPlan>();
+    const liveSnapshot = () => this.peekSubscribed(tripKey)?.snapshot;
+    const onLive = () => {
+      const snapshot = liveSnapshot();
+      if (snapshot) resolve(snapshot);
+    };
+    readers.add(onLive);
+    onLive();
+
+    // The transport deadline belongs to the shared request. Later readers
+    // can still receive a live snapshot until their own wait expires.
+    const timer = setTimeout(() => {
+      const snapshot = liveSnapshot();
+      if (snapshot) resolve(snapshot);
+      else {
+        reject(
+          new WanderlogError(
+            "Wanderlog trip request timed out.",
+            "rest_timeout",
+            "Try reading the trip again in a moment.",
+          ),
+        );
+      }
+    }, TRIP_REQUEST_TIMEOUT_MS);
+
+    void subscription?.catch((err: unknown) => {
+      const code = err instanceof WanderlogError ? err.code : "unknown";
+      if (code === "auth_expired" || code === "not_found") reject(err);
+      console.error(`[wanderdog] Background trip subscription failed (${code})`);
+    });
+
+    if (!liveSnapshot()) {
+      void this.readRestFallback(tripKey).then(
+        (snapshot) => resolve(liveSnapshot() ?? snapshot),
         (err: unknown) => {
-          const code = err instanceof WanderlogError ? err.code : "unknown";
-          if (code === "auth_expired" || code === "not_found") reject(err);
-          console.error(`[wanderdog] Background trip subscription failed (${code})`);
+          if (err instanceof WanderlogError && err.code === "rest_timeout") onLive();
+          else reject(err);
         },
       );
-      void fallback.then(resolve, reject);
-    });
+    }
+
+    try {
+      const snapshot = await promise;
+      return liveSnapshot() ?? snapshot;
+    } finally {
+      clearTimeout(timer);
+      readers.delete(onLive);
+      if (readers.size === 0) this.liveReaders.delete(tripKey);
+    }
   }
 
   private async readRestFallback(tripKey: string): Promise<TripPlan> {
     const pending = this.restFallbacks.get(tripKey);
     if (pending) return pending;
 
-    const request = this.rest.getTrip(tripKey).then((snapshot) => {
-      // REST may predate a new subscription or an acknowledged write.
-      const entry = this.entries.get(tripKey);
-      return entry?.client.isSubscribed ? entry.snapshot : snapshot;
-    });
+    const request = this.rest.getTrip(tripKey);
     this.restFallbacks.set(tripKey, request);
     try {
       return await request;
@@ -128,8 +169,17 @@ export class TripCache {
 
     // A failed subscription may have left a fallback for its existing readers.
     this.restFallbacks.delete(tripKey);
+    const retired = Promise.withResolvers<{ replacement: Promise<CacheEntry> | undefined }>();
     const attempt: Subscription = {
-      promise: Promise.resolve().then(() => this.subscribeAndCache(tripKey, attempt)),
+      promise: Promise.race([
+        retired.promise,
+        Promise.resolve().then(() => this.subscribeAndCache(tripKey, attempt)),
+      ]).then((result) => {
+        if (!("replacement" in result)) return result;
+        if (result.replacement) return result.replacement;
+        throw new WanderlogError("Trip cache cleared", "ws_closed");
+      }),
+      retire: (replacement) => retired.resolve({ replacement }),
     };
     this.subscribing.set(tripKey, attempt);
     try {
@@ -140,6 +190,9 @@ export class TripCache {
   }
 
   private async subscribeAndCache(tripKey: string, attempt: Subscription): Promise<CacheEntry> {
+    if (this.subscribing.get(tripKey) !== attempt) {
+      throw new WanderlogError("Trip subscription invalidated", "ws_closed");
+    }
     // REST pre-check: fails fast with 404 → WanderlogNotFoundError.
     // Without this, a bogus trip key hangs on the WS subscribe timeout.
     // The response also gives us the trip's associated geos, which the
@@ -215,6 +268,7 @@ export class TripCache {
         closedListener,
       };
       this.entries.set(tripKey, entry);
+      for (const onLive of this.liveReaders.get(tripKey) ?? []) onLive();
       return entry;
     } catch (err) {
       client.off("remoteOp", remoteOpListener);
@@ -249,14 +303,20 @@ export class TripCache {
     if (expectedClient && this.entries.get(tripKey)?.client !== expectedClient) return;
     const pending = this.subscribing.get(tripKey);
     this.subscribing.delete(tripKey);
-    if (pending?.client) this.pool.evict(tripKey, pending.client);
     this.deleteEntry(tripKey);
+    if (pending) {
+      pending.retire(this.ensureEntry(tripKey));
+      if (pending.client) this.pool.evict(tripKey, pending.client);
+    }
   }
 
   clear(): void {
     this.restFallbacks.clear();
-    for (const tripKey of new Set([...this.subscribing.keys(), ...this.entries.keys()])) {
-      this.invalidate(tripKey);
+    for (const [tripKey, pending] of this.subscribing) {
+      this.subscribing.delete(tripKey);
+      pending.retire();
+      if (pending.client) this.pool.evict(tripKey, pending.client);
     }
+    for (const tripKey of this.entries.keys()) this.deleteEntry(tripKey);
   }
 }

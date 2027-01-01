@@ -22,7 +22,7 @@ import type {
 
 type Envelope<T> = { success?: boolean } & T;
 
-const TRIP_REQUEST_TIMEOUT_MS = 10_000;
+export const TRIP_REQUEST_TIMEOUT_MS = 10_000;
 
 export class RestClient {
   constructor(private readonly config: Config) {}
