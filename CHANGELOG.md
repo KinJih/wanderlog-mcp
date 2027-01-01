@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Limit trip REST requests to ten seconds for headers and body. A cold itinerary read can return a live snapshot while its shared REST fallback is pending.
+- Discard pending trip subscriptions on refresh or cache clear so a retired connection cannot repopulate the cache.
+
 ## [1.0.0]
 
 ### Fixed

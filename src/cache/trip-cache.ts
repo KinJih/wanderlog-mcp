@@ -14,6 +14,11 @@ export type CacheEntry = {
   closedListener: (code: number) => void;
 };
 
+type Subscription = {
+  promise: Promise<CacheEntry>;
+  client?: ShareDBClient;
+};
+
 /**
  * Live trip cache. On first access, validates the trip exists via REST
  * (fast 404 path for bad keys), then subscribes via ShareDBPool for live
@@ -25,7 +30,7 @@ export type CacheEntry = {
  */
 export class TripCache {
   private readonly entries = new Map<string, CacheEntry>();
-  private readonly subscribing = new Map<string, Promise<CacheEntry>>();
+  private readonly subscribing = new Map<string, Subscription>();
   private readonly restFallbacks = new Map<string, Promise<TripPlan>>();
 
   constructor(
@@ -52,12 +57,6 @@ export class TripCache {
     try {
       const entry = await Promise.race([subscription, deadline]);
       if (entry) return entry.snapshot;
-
-      // Keep warming the cache even after this reader switches to REST.
-      void subscription.catch((err: unknown) => {
-        const code = err instanceof WanderlogError ? err.code : "unknown";
-        console.error(`[wanderdog] Background trip subscription failed (${code})`);
-      });
     } catch (err) {
       // A shorter configured WebSocket timeout can beat the read deadline.
       if (
@@ -65,22 +64,40 @@ export class TripCache {
         (err.code !== "ws_timeout" && err.code !== "subscribe_timeout")
       )
         throw err;
+      return this.readRestFallback(tripKey);
     } finally {
       clearTimeout(timer);
     }
 
-    // REST may predate a subscription or an acknowledged write that completed
-    // while the request was in flight. Prefer live data and never cache REST.
-    const fallback = await this.readRestFallback(tripKey);
-    const entry = this.entries.get(tripKey);
-    return entry?.client.isSubscribed ? entry.snapshot : fallback;
+    const fallback = this.readRestFallback(tripKey);
+    return new Promise<TripPlan>((resolve, reject) => {
+      // A live result can release readers without cancelling work shared with
+      // other readers or writes. Check the cache again when either side wins.
+      void subscription.then(
+        (entry) => {
+          if (this.entries.get(tripKey) === entry && entry.client.isSubscribed) {
+            resolve(entry.snapshot);
+          }
+        },
+        (err: unknown) => {
+          const code = err instanceof WanderlogError ? err.code : "unknown";
+          if (code === "auth_expired" || code === "not_found") reject(err);
+          console.error(`[wanderdog] Background trip subscription failed (${code})`);
+        },
+      );
+      void fallback.then(resolve, reject);
+    });
   }
 
   private async readRestFallback(tripKey: string): Promise<TripPlan> {
     const pending = this.restFallbacks.get(tripKey);
     if (pending) return pending;
 
-    const request = this.rest.getTrip(tripKey);
+    const request = this.rest.getTrip(tripKey).then((snapshot) => {
+      // REST may predate a new subscription or an acknowledged write.
+      const entry = this.entries.get(tripKey);
+      return entry?.client.isSubscribed ? entry.snapshot : snapshot;
+    });
     this.restFallbacks.set(tripKey, request);
     try {
       return await request;
@@ -107,27 +124,33 @@ export class TripCache {
     }
 
     const pending = this.subscribing.get(tripKey);
-    if (pending) return pending;
+    if (pending) return pending.promise;
 
     // A failed subscription may have left a fallback for its existing readers.
     this.restFallbacks.delete(tripKey);
-    const promise = this.subscribeAndCache(tripKey);
-    this.subscribing.set(tripKey, promise);
+    const attempt: Subscription = {
+      promise: Promise.resolve().then(() => this.subscribeAndCache(tripKey, attempt)),
+    };
+    this.subscribing.set(tripKey, attempt);
     try {
-      return await promise;
+      return await attempt.promise;
     } finally {
-      this.subscribing.delete(tripKey);
+      if (this.subscribing.get(tripKey) === attempt) this.subscribing.delete(tripKey);
     }
   }
 
-  private async subscribeAndCache(tripKey: string): Promise<CacheEntry> {
+  private async subscribeAndCache(tripKey: string, attempt: Subscription): Promise<CacheEntry> {
     // REST pre-check: fails fast with 404 → WanderlogNotFoundError.
     // Without this, a bogus trip key hangs on the WS subscribe timeout.
     // The response also gives us the trip's associated geos, which the
     // WebSocket snapshot doesn't include — we store them for search biasing.
     const { geos } = await this.rest.getTripWithResources(tripKey);
 
+    if (this.subscribing.get(tripKey) !== attempt) {
+      throw new WanderlogError("Trip subscription invalidated", "ws_closed");
+    }
     const client = this.pool.get(tripKey);
+    attempt.client = client;
     let entry: CacheEntry | undefined;
     const pendingOps: Array<{ ops: Json0Op[]; version: number }> = [];
     const remoteOpListener = (ops: Json0Op[], version: number) => {
@@ -161,7 +184,7 @@ export class TripCache {
     try {
       let snapshot = await client.subscribe();
 
-      if (!client.isSubscribed) {
+      if (!client.isSubscribed || this.subscribing.get(tripKey) !== attempt) {
         throw new WanderlogError(
           `Trip ${tripKey} subscription closed before it could be cached`,
           "ws_closed",
@@ -224,13 +247,16 @@ export class TripCache {
 
   invalidate(tripKey: string, expectedClient?: ShareDBClient): void {
     if (expectedClient && this.entries.get(tripKey)?.client !== expectedClient) return;
+    const pending = this.subscribing.get(tripKey);
+    this.subscribing.delete(tripKey);
+    if (pending?.client) this.pool.evict(tripKey, pending.client);
     this.deleteEntry(tripKey);
   }
 
   clear(): void {
     this.restFallbacks.clear();
-    for (const tripKey of this.entries.keys()) {
-      this.deleteEntry(tripKey);
+    for (const tripKey of new Set([...this.subscribing.keys(), ...this.entries.keys()])) {
+      this.invalidate(tripKey);
     }
   }
 }

@@ -22,6 +22,8 @@ import type {
 
 type Envelope<T> = { success?: boolean } & T;
 
+const TRIP_REQUEST_TIMEOUT_MS = 10_000;
+
 export class RestClient {
   constructor(private readonly config: Config) {}
 
@@ -40,11 +42,12 @@ export class RestClient {
   private async request<T>(
     method: string,
     path: string,
-    opts: { body?: unknown } = {},
+    opts: { body?: unknown; signal?: AbortSignal } = {},
   ): Promise<T> {
     const url = `${this.config.baseUrl}${path}`;
     const init: Parameters<typeof fetch>[1] = {
       method,
+      signal: opts.signal,
       headers: this.headers(opts.body !== undefined ? { "Content-Type": "application/json" } : {}),
     };
     if (opts.body !== undefined) init.body = JSON.stringify(opts.body);
@@ -114,17 +117,34 @@ export class RestClient {
   }
 
   async getTripWithResources(tripKey: string): Promise<{ tripPlan: TripPlan; geos: Geo[] }> {
-    const env = await this.readTrip(tripKey, true);
-    if (env.success === false || !env.tripPlan) {
-      throw new WanderlogNotFoundError("Trip", tripKey);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TRIP_REQUEST_TIMEOUT_MS);
+    try {
+      const env = await this.readTrip(tripKey, true, controller.signal);
+      if (env.success === false || !env.tripPlan) {
+        throw new WanderlogNotFoundError("Trip", tripKey);
+      }
+      return { tripPlan: env.tripPlan, geos: env.resources?.geos ?? [] };
+    } catch (err) {
+      if (controller.signal.aborted) {
+        throw new WanderlogError(
+          "Wanderlog trip request timed out.",
+          "rest_timeout",
+          "Try reading the trip again in a moment.",
+        );
+      }
+      controller.abort();
+      throw err;
+    } finally {
+      clearTimeout(timer);
     }
-    return { tripPlan: env.tripPlan, geos: env.resources?.geos ?? [] };
   }
 
-  private readTrip(tripKey: string, registerView: boolean) {
+  private readTrip(tripKey: string, registerView: boolean, signal?: AbortSignal) {
     return this.request<Envelope<{ tripPlan?: TripPlan; resources?: TripResources }>>(
       "GET",
       `/api/tripPlans/${encodeURIComponent(tripKey)}?clientSchemaVersion=2${registerView ? "&registerView=true" : ""}`,
+      { signal },
     );
   }
 
