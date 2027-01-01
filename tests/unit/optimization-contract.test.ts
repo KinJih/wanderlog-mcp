@@ -63,6 +63,7 @@ it("redacts a private trip reference from MCP read errors", async () => {
     authenticated: true,
     config: { enableOptimization: true },
     tripCache: {
+      peekSubscribed: () => undefined,
       read: async () => {
         throw new Error(`Request failed at https://wanderlog.com/plan/${tripKey}`);
       },

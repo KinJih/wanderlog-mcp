@@ -17,7 +17,9 @@ function route(seconds: number, meters: number) {
 function setup() {
   vi.useFakeTimers();
   const resources = vi.fn(async (): Promise<TripResources> => ({}));
-  const lookup = vi.fn(async (): Promise<DistanceInfo> => ({}));
+  const lookup = vi.fn(
+    async (_from: string, _to: string, _opts: { timeoutMs: number }): Promise<DistanceInfo> => ({}),
+  );
   const ctx = {
     rest: { getTripResources: resources, getDistanceInfo: lookup },
   } as unknown as AppContext;
@@ -47,8 +49,8 @@ describe("optimization travel matrix", () => {
     });
     lookup.mockResolvedValue({ driving: route(183, 1000) });
     const matrix = await build([home, park]);
-    expect(resources).toHaveBeenCalledExactlyOnceWith("test-trip");
-    expect(lookup).toHaveBeenCalledExactlyOnceWith("b", "a");
+    expect(resources).toHaveBeenCalledExactlyOnceWith("test-trip", { timeoutMs: 3000 });
+    expect(lookup).toHaveBeenCalledExactlyOnceWith("b", "a", { timeoutMs: 3000 });
     expect(matrix.get("home", "park")).toEqual({
       mode: "walking",
       source: "known",
@@ -74,8 +76,8 @@ describe("optimization travel matrix", () => {
     lookup.mockResolvedValue({ transit: route(600, 500) });
     const matrix = await build([home, park, { ...park, id: "second park" }], "transit");
     expect(lookup.mock.calls).toEqual([
-      ["a", "b"],
-      ["b", "a"],
+      ["a", "b", { timeoutMs: 3000 }],
+      ["b", "a", { timeoutMs: 3000 }],
     ]);
     expect(matrix.get("home", "second park")).toEqual({
       mode: "transit",
@@ -143,13 +145,37 @@ describe("optimization travel matrix", () => {
     const matrix = await build(stops);
     expect(matrix.lookupCount).toBe(15);
     expect(lookup).toHaveBeenCalledTimes(15);
-    expect(lookup).toHaveBeenNthCalledWith(1, "0", "1");
-    expect(lookup).toHaveBeenNthCalledWith(15, "14", "15");
+    expect(lookup).toHaveBeenNthCalledWith(1, "0", "1", { timeoutMs: 3000 });
+    expect(lookup).toHaveBeenNthCalledWith(15, "14", "15", { timeoutMs: 3000 });
     expect(matrix.get("15", "16")).toMatchObject({
       source: "missing",
       reason: expect.stringContaining("lookup budget exhausted"),
     });
     expect(Date.now() - start).toBe(14 * 400);
+  });
+
+  it("caps stalled requests at the remaining time in each nine-second phase", async () => {
+    const { build, lookup } = setup();
+    const stops = Array.from({ length: 16 }, (_, i) => ({ id: String(i), placeId: String(i) }));
+    const start = Date.now();
+    const starts: number[] = [];
+    lookup.mockImplementation(() => {
+      starts.push(Date.now() - start);
+      return new Promise(() => {});
+    });
+    const matrix = await build(stops);
+    expect(Date.now() - start).toBe(9000);
+    const pending = matrix.verify(
+      stops.slice(1).map((stop, i) => ({ fromId: stop.id, toId: String(i) })),
+    );
+    await vi.runAllTimersAsync();
+    expect(await pending).toBe(true);
+    expect(Date.now() - start).toBe(18000);
+    expect(lookup.mock.calls.map(([, , options]) => options.timeoutMs)).toEqual(
+      starts.map((ms) => Math.min(3000, 9000 - (ms % 9000))),
+    );
+    expect(lookup.mock.calls.some(([, , options]) => options.timeoutMs < 3000)).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it.each(["resources", "lookup"] as const)(
@@ -162,6 +188,16 @@ describe("optimization travel matrix", () => {
       ).rejects.toBeInstanceOf(WanderlogAuthError);
     },
   );
+
+  it("stops queued workers after an authentication failure", async () => {
+    const { ctx, lookup } = setup();
+    lookup.mockRejectedValue(new WanderlogAuthError());
+    await expect(buildOptimizationMatrix(ctx, "trip", [home, park])).rejects.toBeInstanceOf(
+      WanderlogAuthError,
+    );
+    await vi.runAllTimersAsync();
+    expect(lookup).toHaveBeenCalledOnce();
+  });
 
   it("rejects unsupported stop counts and duplicate identities before routing", async () => {
     const { ctx, resources, lookup } = setup();

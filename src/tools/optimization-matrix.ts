@@ -1,21 +1,19 @@
 import type { AppContext } from "../context.js";
 import { WanderlogAuthError, WanderlogValidationError } from "../errors.js";
 import type { DistanceInfo, PlaceGeometry, TripResources } from "../types.js";
-import {
-  LOOKUP_SPACING_MS,
-  straightLineKilometers,
-  usableRoute,
-  validTravelLocation,
-} from "./get-travel-times.js";
+import { straightLineKilometers, usableRoute, validTravelLocation } from "./get-travel-times.js";
+import { directionsScheduler, readOptimizationResources } from "./optimization-reads.js";
 
 type Mode = keyof DistanceInfo;
 
 export const MAX_OPTIMIZATION_STOPS = 48;
 const MAX_LOOKUPS = 15;
+const PHASE_MS = 9_000;
 const ESTIMATE_KMH: Record<Mode, number> = { driving: 30, walking: 4.8, transit: 20 };
 
 export type OptimizationStop = {
   id: string;
+  date?: string;
   placeId?: string;
   location?: PlaceGeometry["location"];
   mode?: Mode;
@@ -27,7 +25,9 @@ export type OptimizationLeg = { mode: Mode } & (
 );
 
 export type OptimizationMatrix = {
-  lookupCount: number;
+  readonly lookupCount: number;
+  unqueried(fromId: string, toId: string): boolean;
+  verify(pairs: readonly { fromId: string; toId: string }[]): Promise<boolean>;
   get(fromId: string, toId: string): OptimizationLeg;
 };
 
@@ -72,7 +72,8 @@ export async function buildOptimizationMatrix(
   let cacheFailed = false;
   if (ids.size > 1) {
     try {
-      cached = (await ctx.rest.getTripResources(tripKey)).distancesBetweenPlaces;
+      const resources = await readOptimizationResources(ctx, tripKey);
+      cached = resources.distancesBetweenPlaces;
     } catch (error) {
       if (error instanceof WanderlogAuthError) throw error;
       cacheFailed = true;
@@ -81,10 +82,67 @@ export async function buildOptimizationMatrix(
 
   const key = (fromId: string, toId: string) => JSON.stringify([fromId, toId]);
   const legs = new Map<string, OptimizationLeg>();
+  // Absent means unqueried, null means transport failure, and an empty
+  // response means directions were unavailable for this pair.
   const lookups = new Map<string, DistanceInfo | null>();
   let lookupCount = 0;
 
-  async function leg(from: OptimizationStop, to: OptimizationStop): Promise<OptimizationLeg> {
+  type Pair = [OptimizationStop, OptimizationStop];
+  const pairs: Pair[] = [];
+  for (let offset = 0; offset < stops.length; offset++) {
+    for (const reverse of offset ? [false, true] : [false]) {
+      for (let i = 0; i + offset < stops.length; i++) {
+        const a = stops[i]!;
+        const b = stops[i + offset]!;
+        pairs.push(reverse ? [b, a] : [a, b]);
+      }
+    }
+  }
+  // Never spend a baseline slot on the transition between two days.
+  pairs.sort(([a, b], [c, d]) => Number(a.date !== b.date) - Number(c.date !== d.date));
+
+  function cachedRoute(a: string, b: string, mode: Mode) {
+    return usableRoute(cached?.[JSON.stringify([a, b, mode])]);
+  }
+
+  const scheduler = directionsScheduler(ctx);
+  async function fetchPairs(requested: Pair[], limit: number, deadline: number) {
+    const queue = new Map<string, [string, string]>();
+    for (const [from, to] of requested) {
+      const a = placeId(from);
+      const b = placeId(to);
+      if (!a || !b || a === b || lookups.has(key(a, b))) continue;
+      const legMode = mode ?? to.mode ?? "driving";
+      const route = cachedRoute(a, b, legMode);
+      if (route && (legMode !== "walking" || route.distance)) continue;
+      queue.set(key(a, b), [a, b]);
+      if (queue.size >= limit) break;
+    }
+
+    const work = queue.entries();
+    let stopped = false;
+    async function worker() {
+      for (const [pair, [a, b]] of work) {
+        if (stopped || Date.now() >= deadline) return;
+        try {
+          const info = await scheduler.get(a, b, deadline, () => stopped);
+          if (!info) return;
+          lookupCount++;
+          lookups.set(pair, info);
+        } catch (error) {
+          if (error instanceof WanderlogAuthError) {
+            stopped = true;
+            throw error;
+          }
+          lookupCount++;
+          lookups.set(pair, null);
+        }
+      }
+    }
+    await Promise.all([worker(), worker(), worker()]);
+  }
+
+  function leg(from: OptimizationStop, to: OptimizationStop): OptimizationLeg {
     const legMode = mode ?? to.mode ?? "driving";
     const a = placeId(from);
     const b = placeId(to);
@@ -93,21 +151,10 @@ export async function buildOptimizationMatrix(
     }
     if (!a || !b) return estimate(from, to, legMode, "Missing routing place identifier.");
 
-    let route = usableRoute(cached?.[JSON.stringify([a, b, legMode])]);
+    let route = cachedRoute(a, b, legMode);
     let reason = "No Wanderlog route for this mode.";
     if (!route || (legMode === "walking" && !route.distance)) {
       const pair = key(a, b);
-      if (!lookups.has(pair) && lookupCount < MAX_LOOKUPS) {
-        if (lookupCount++) {
-          await new Promise((resolve) => setTimeout(resolve, LOOKUP_SPACING_MS));
-        }
-        try {
-          lookups.set(pair, await ctx.rest.getDistanceInfo(a, b));
-        } catch (error) {
-          if (error instanceof WanderlogAuthError) throw error;
-          lookups.set(pair, null);
-        }
-      }
       const info = lookups.get(pair);
       const fetched = usableRoute(info?.[legMode]);
       if (fetched?.distance || !route) route = fetched;
@@ -124,23 +171,45 @@ export async function buildOptimizationMatrix(
     };
   }
 
-  // Spend the lookup budget first on the baseline, then on nearby alternatives.
-  for (let offset = 0; offset < stops.length; offset++) {
-    for (let start = 0; start + offset < stops.length; start++) {
-      const from = stops[start]!;
-      const to = stops[start + offset]!;
-      legs.set(key(from.id, to.id), await leg(from, to));
-    }
-    if (offset === 0) continue;
-    for (let start = 0; start + offset < stops.length; start++) {
-      const from = stops[start + offset]!;
-      const to = stops[start]!;
-      legs.set(key(from.id, to.id), await leg(from, to));
-    }
+  function refresh() {
+    for (const [from, to] of pairs) legs.set(key(from.id, to.id), leg(from, to));
   }
 
+  await fetchPairs(pairs, MAX_LOOKUPS, Date.now() + PHASE_MS);
+  refresh();
+  const byId = new Map(stops.map((stop) => [stop.id, stop]));
+  const initialCount = lookupCount;
+  let verificationDeadline: number | undefined;
   return {
-    lookupCount,
+    get lookupCount() {
+      return lookupCount;
+    },
+    unqueried(fromId, toId) {
+      const a = placeId(byId.get(fromId)!);
+      const b = placeId(byId.get(toId)!);
+      const leg = legs.get(key(fromId, toId))!;
+      return (
+        !!a &&
+        !!b &&
+        a !== b &&
+        !lookups.has(key(a, b)) &&
+        (leg.source !== "known" || (leg.mode === "walking" && leg.distanceMeters === undefined))
+      );
+    },
+    async verify(requested) {
+      verificationDeadline ??= Date.now() + PHASE_MS;
+      const remaining = MAX_LOOKUPS - (lookupCount - initialCount);
+      if (remaining <= 0 || Date.now() >= verificationDeadline) return false;
+      const previous = lookupCount;
+      await fetchPairs(
+        requested.map(({ fromId, toId }) => [byId.get(fromId)!, byId.get(toId)!]),
+        remaining,
+        verificationDeadline,
+      );
+      if (lookupCount === previous) return false;
+      refresh();
+      return true;
+    },
     get(fromId, toId) {
       const result = legs.get(key(fromId, toId));
       if (!result) throw new WanderlogValidationError("Unknown optimization routing stop.");

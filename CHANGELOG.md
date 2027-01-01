@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Report independent and overnight break conflicts without false fixed-time warnings. Resolve day-qualified place names within the requested day.
+- Use live trip data during REST fallback and share bounded routing capacity across previews. Recheck changed routes, prefer known travel times and verify walking distances before enforcing limits.
+
+### Added
+
+- Support inclusive `earliest` and `latest` visit starts and keep detected lodging on its original day during cross-day optimization.
+
 ## [1.0.0]
 
 ### Fixed

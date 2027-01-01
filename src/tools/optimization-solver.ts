@@ -16,6 +16,9 @@ export type OptimizationStop = {
   startMinute?: number;
   savedEndMinute?: number;
   fixed?: boolean;
+  dayPinned?: boolean;
+  earliest?: number;
+  latest?: number;
   openingWindows?: Readonly<Record<string, readonly TimeWindow[] | undefined>>;
 };
 
@@ -62,6 +65,8 @@ type IssueCode =
   | "invalid_scope"
   | "fixed_endpoint"
   | "fixed_time"
+  | "saved_time"
+  | "stop_window"
   | "opening_hours"
   | "missing_travel"
   | "walk_limit"
@@ -86,6 +91,7 @@ export type OptimizationScheduleInput = {
   stops: readonly OptimizationStop[];
   matrix: Pick<OptimizationMatrix, "get">;
   allowDayChanges?: boolean;
+  verifiedOrder?: SchedulePlan;
 };
 
 export type OptimizationSchedule = {
@@ -256,6 +262,11 @@ function validScope({ days, stops }: OptimizationScheduleInput) {
       Number.isSafeInteger(stop.durationMinutes) &&
       stop.durationMinutes > 0 &&
       stop.durationMinutes <= MINUTES_PER_DAY &&
+      [stop.earliest, stop.latest].every(
+        (time) =>
+          time === undefined || (Number.isSafeInteger(time) && time >= 0 && time < MINUTES_PER_DAY),
+      ) &&
+      (stop.earliest ?? 0) <= (stop.latest ?? Infinity) &&
       (stop.startMinute === undefined ||
         (Number.isSafeInteger(stop.startMinute) &&
           stop.startMinute >= 0 &&
@@ -334,10 +345,14 @@ function visit(
   }
   const fixed = baseline || stop.fixed ? stop.startMinute : undefined;
   if (fixed !== undefined && fixed < state.time) {
-    report("fixed_time", details);
+    report(stop.fixed ? "fixed_time" : "saved_time", details);
     return;
   }
-  const start = fixed ?? state.time;
+  const start = fixed ?? Math.max(state.time, stop.earliest ?? 0);
+  if (start < (stop.earliest ?? 0) || start > (stop.latest ?? Infinity)) {
+    report("stop_window", details);
+    return;
+  }
   const windows = stop.openingWindows?.[day.date];
   let startMinute = start;
   if (windows !== undefined) {
@@ -355,6 +370,10 @@ function visit(
       report("opening_hours", details);
       return;
     }
+  }
+  if (startMinute > (stop.latest ?? Infinity)) {
+    report("stop_window", details);
+    return;
   }
   const endMinute = startMinute + duration;
   // A stop belongs to the calendar day on which its visit starts. Its tail may cross midnight.
@@ -393,15 +412,27 @@ function findSchedule(
   input: OptimizationScheduleInput,
   baseline: boolean,
   report: Reporter,
-  incumbent?: SchedulePlan,
+  ...incumbents: (SchedulePlan | undefined)[]
 ) {
   const { days, matrix, stops } = input;
   const originalDays = new Map(stops.map(({ id, date }) => [id, date]));
   const anchors = new Set(days.flatMap((day) => [day.startStopId, day.endStopId]));
   const mayMove = (stop: OptimizationStop) =>
-    !baseline && input.allowDayChanges && !stop.fixed && !anchors.has(stop.id);
-  let best = incumbent;
-  let bestRank = incumbent && ranking(incumbent, originalDays);
+    !baseline && input.allowDayChanges && !stop.fixed && !stop.dayPinned && !anchors.has(stop.id);
+  function scorePlan(plan: SchedulePlan) {
+    const rank = ranking(plan, originalDays);
+    return input.verifiedOrder ? [plan.estimatedLegs, ...rank] : rank;
+  }
+  let best: SchedulePlan | undefined;
+  let bestRank: number[] | undefined;
+  function consider(plan: SchedulePlan) {
+    const score = scorePlan(plan);
+    if (!bestRank || improves(score, bestRank)) {
+      best = plan;
+      bestRank = score;
+    }
+  }
+  for (const plan of incumbents) if (plan) consider(plan);
   let steps = baseline ? BASELINE_BUDGET : SEARCH_BUDGET;
   let limited = false;
 
@@ -414,12 +445,7 @@ function findSchedule(
     const selectedDay = days[index];
     if (!selectedDay) {
       if (remaining.length) return;
-      const plan = summarize(done);
-      const score = ranking(plan, originalDays);
-      if (!bestRank || improves(score, bestRank)) {
-        best = plan;
-        bestRank = score;
-      }
+      consider(summarize(done));
       return;
     }
     const day = selectedDay;
@@ -437,7 +463,12 @@ function findSchedule(
         limited = true;
         return;
       }
-      if (bestRank && state.travel + previousTravel > bestRank[0]!) return;
+      if (
+        best &&
+        (!input.verifiedOrder || best.estimatedLegs === 0) &&
+        state.travel + previousTravel > best.travelMinutes!
+      )
+        return;
 
       const first = state.stops[0]?.id;
       const last = state.stops.at(-1)?.id;
@@ -576,17 +607,65 @@ export function optimizeSchedule(input: OptimizationScheduleInput): Optimization
           : stop.durationMinutes,
     })),
   };
+  // Trial breaks can delay even the first visit. Diagnose saved order independently
+  // so a rejected break placement cannot implicate an otherwise reachable stop.
   const before = findSchedule(baseline, true, beforeReport.report);
+  let beforeIssues = before.plan ? [] : beforeReport.issues();
+  if (!before.plan && baseline.days.some((day) => day.breaks?.length)) {
+    const direct = issueCollector("before");
+    const days = baseline.days.map((day) => ({ ...day, breaks: [] }));
+    const replay = findSchedule({ ...baseline, days }, true, direct.report);
+    beforeIssues = direct.issues();
+    // Isolate each interval day from failures elsewhere. Include the next
+    // morning when an overnight interval can delay its first appointment.
+    for (const [index, day] of baseline.days.entries()) {
+      if (!day.breaks?.length) continue;
+      const next = days[index + 1];
+      const overlaps =
+        next &&
+        calendarMinute(day.date) + day.endMinute > calendarMinute(next.date) + next.startMinute;
+      const localDays = overlaps ? [day, next] : [day];
+      const local = {
+        ...baseline,
+        days: localDays,
+        stops: baseline.stops.filter((stop) => localDays.some((item) => item.date === stop.date)),
+      };
+      const withIntervals = findSchedule(local, true, () => {});
+      if (withIntervals.plan || withIntervals.limited) continue;
+      const withoutIntervals = {
+        ...local,
+        days: localDays.map((item) => ({ ...item, breaks: [] })),
+      };
+      if (replay.plan || findSchedule(withoutIntervals, true, () => {}).plan)
+        beforeIssues.push({ stage: "before", code: "break_window", date: day.date });
+    }
+    // Multiple individually feasible intervals can conflict across midnight.
+    if (replay.plan && !before.limited && !beforeIssues.length)
+      beforeIssues.push({ stage: "before", code: "break_window" });
+  }
   const sameDurations = baseline.stops.every(
     (stop, index) => stop.durationMinutes === ordered.stops[index]?.durationMinutes,
   );
   const incumbent = sameDurations ? before.plan : findSchedule(ordered, true, () => {}).plan;
-  const after = findSchedule(ordered, false, afterReport.report, incumbent);
+  let verified: SchedulePlan | undefined;
+  if (input.verifiedOrder) {
+    // Replay the winner first. Changed travel times can change search order
+    // enough that the bounded search never reaches this permutation again.
+    const byId = new Map(ordered.stops.map((stop) => [stop.id, stop]));
+    const stops = input.verifiedOrder.days.flatMap(({ date, stops }) =>
+      stops.map(({ id }) => {
+        const stop = byId.get(id)!;
+        return { ...stop, date, startMinute: stop.fixed ? stop.startMinute : undefined };
+      }),
+    );
+    verified = findSchedule({ ...ordered, stops }, true, () => {}).plan;
+  }
+  const after = findSchedule(ordered, false, afterReport.report, incumbent, verified);
   return {
     before: originalPlan(ordered),
     after: after.plan ?? null,
     issues: [
-      ...(before.plan ? [] : beforeReport.issues()),
+      ...beforeIssues,
       ...(after.plan ? [] : afterReport.issues()),
       ...(!after.plan && !after.limited
         ? [{ stage: "after", code: "no_feasible_plan" } as const]

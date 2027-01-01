@@ -71,6 +71,10 @@ export async function applyItineraryOptimization(
       }
       assertCurrent();
       const resolved = await planItineraryOptimization(ctx, before, input);
+      if (resolved.unchecked) {
+        stale = true;
+        staleOptimization();
+      }
       const { ops, expected } = planOptimizationOps(before, resolved);
       if (!ops.length || approval.plan !== optimizationDigest(ops)) {
         stale = true;

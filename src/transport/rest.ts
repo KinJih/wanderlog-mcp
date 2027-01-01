@@ -20,6 +20,8 @@ import type {
   User,
 } from "../types.js";
 
+type ReadOptions = { timeoutMs?: number; signal?: AbortSignal };
+
 type Envelope<T> = { success?: boolean } & T;
 
 export class RestClient {
@@ -40,13 +42,18 @@ export class RestClient {
   private async request<T>(
     method: string,
     path: string,
-    opts: { body?: unknown } = {},
+    opts: ReadOptions & { body?: unknown } = {},
   ): Promise<T> {
     const url = `${this.config.baseUrl}${path}`;
     const init: Parameters<typeof fetch>[1] = {
       method,
       headers: this.headers(opts.body !== undefined ? { "Content-Type": "application/json" } : {}),
     };
+    if (opts.signal) init.signal = opts.signal;
+    if (opts.timeoutMs !== undefined) {
+      const timeout = AbortSignal.timeout(opts.timeoutMs);
+      init.signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
+    }
     if (opts.body !== undefined) init.body = JSON.stringify(opts.body);
 
     let response: Response;
@@ -79,6 +86,8 @@ export class RestClient {
     try {
       return (await response.json()) as T;
     } catch {
+      if (init.signal?.aborted)
+        throw new WanderlogNetworkError(`Wanderlog ${method} request failed.`);
       // JSON parser diagnostics can include excerpts of the private response.
       throw new WanderlogError("Invalid JSON in Wanderlog response.", "parse_error");
     }
@@ -108,39 +117,48 @@ export class RestClient {
     ];
   }
 
-  async getTrip(tripKey: string): Promise<TripPlan> {
-    const { tripPlan } = await this.getTripWithResources(tripKey);
+  async getTrip(tripKey: string, options?: ReadOptions): Promise<TripPlan> {
+    const { tripPlan } = await this.getTripWithResources(tripKey, options);
     return tripPlan;
   }
 
-  async getTripWithResources(tripKey: string): Promise<{ tripPlan: TripPlan; geos: Geo[] }> {
-    const env = await this.readTrip(tripKey, true);
+  async getTripWithResources(
+    tripKey: string,
+    options?: ReadOptions,
+  ): Promise<{ tripPlan: TripPlan; geos: Geo[] }> {
+    const env = await this.readTrip(tripKey, true, options);
     if (env.success === false || !env.tripPlan) {
       throw new WanderlogNotFoundError("Trip", tripKey);
     }
     return { tripPlan: env.tripPlan, geos: env.resources?.geos ?? [] };
   }
 
-  private readTrip(tripKey: string, registerView: boolean) {
+  private readTrip(tripKey: string, registerView: boolean, options?: ReadOptions) {
     return this.request<Envelope<{ tripPlan?: TripPlan; resources?: TripResources }>>(
       "GET",
       `/api/tripPlans/${encodeURIComponent(tripKey)}?clientSchemaVersion=2${registerView ? "&registerView=true" : ""}`,
+      options,
     );
   }
 
   // Resources only: unlike the cold trip load this does not register a view.
-  async getTripResources(tripKey: string): Promise<TripResources> {
-    const env = await this.readTrip(tripKey, false);
+  async getTripResources(tripKey: string, options?: ReadOptions): Promise<TripResources> {
+    const env = await this.readTrip(tripKey, false, options);
     if (env.success === false)
       throw new WanderlogError("Trip resources unavailable", "request_failed");
     return env.resources ?? {};
   }
 
-  async getDistanceInfo(fromPlaceId: string, toPlaceId: string): Promise<DistanceInfo> {
+  async getDistanceInfo(
+    fromPlaceId: string,
+    toPlaceId: string,
+    options?: ReadOptions,
+  ): Promise<DistanceInfo> {
     const data = JSON.stringify({ fromPlace: { id: fromPlaceId }, toPlace: { id: toPlaceId } });
     const env = await this.request<Envelope<{ data?: DistanceInfo }>>(
       "GET",
       `/api/directions/allDistanceInfoForPlace/v2?data=${encodeURIComponent(data)}`,
+      options,
     );
     if (env.success === false) throw new WanderlogError("Directions unavailable", "request_failed");
     return env.data ?? {};
